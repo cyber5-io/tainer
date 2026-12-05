@@ -52,9 +52,29 @@ var (
 	launchControlEnsure  = launchControlEnsureChild
 	controlNow           = time.Now
 	controlEngine        = func(ctx context.Context) (*engine.Client, error) {
-		return runtime.Engine(ctx, runtime.Options{})
+		return runtime.Engine(ctx, controlRuntimeOptions())
 	}
 )
+
+// controlAutoStart is set by the hidden `control ensure --start`, which the
+// menu's welcome uses to boot the stack; the hook's own detached child never
+// sets it.
+var controlAutoStart bool
+
+func controlRuntimeOptions() runtime.Options {
+	return runtime.Options{AutoStart: controlAutoStart}
+}
+
+// parseControlEnsureArgs recognises `ensure` and `ensure --start`.
+func parseControlEnsureArgs(args []string) (start, ok bool) {
+	switch {
+	case len(args) == 1 && args[0] == "ensure":
+		return false, true
+	case len(args) == 2 && args[0] == "ensure" && args[1] == "--start":
+		return true, true
+	}
+	return false, false
+}
 
 func init() {
 	runtime.OnReady = func(ctx context.Context, cli *engine.Client) {
@@ -400,7 +420,8 @@ func launchDetached(args []string, logName string, env []string) error {
 // dashboard checkouts approved for the control pod's access (documented in
 // the tainer-control repo).
 func cmdControl(args []string) {
-	if len(args) == 1 && args[0] == "ensure" {
+	if start, ok := parseControlEnsureArgs(args); ok {
+		controlAutoStart = start
 		os.Exit(runControlEnsure())
 	}
 	if len(args) == 1 && args[0] == "update" {
