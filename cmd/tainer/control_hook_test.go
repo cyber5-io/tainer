@@ -27,7 +27,21 @@ var hookRegistered bool
 func TestMain(m *testing.M) {
 	hookRegistered = runtime.OnReady != nil
 	runtime.OnReady = nil
-	os.Exit(m.Run())
+	// Commands under test (login's background backup among them) write to
+	// config.BaseDir(); never let that be the user's real tree. Helper child
+	// processes inherit the parent test's tree instead of getting a new one.
+	if os.Getenv("TAINER_CMD_TEST_ISOLATED") != "" {
+		os.Exit(m.Run())
+	}
+	xdg, err := os.MkdirTemp("", "tainer-cmd-test-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_CONFIG_HOME", xdg)
+	os.Setenv("TAINER_CMD_TEST_ISOLATED", "1")
+	code := m.Run()
+	os.RemoveAll(xdg)
+	os.Exit(code)
 }
 
 // hookFake swaps every seam the control hook uses and counts calls.
