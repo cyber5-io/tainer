@@ -61,6 +61,9 @@ func cmdWelcome() {
 	fmt.Println("    " + tui.MarkInfo() + "tainer doctor              " + muted.Render("check every layer when something's off"))
 	fmt.Println()
 
+	fmt.Println("  " + muted.Render("Optional: a free account adds the dashboard, settings backup, and pushing sites live — tainer signup"))
+	fmt.Println()
+
 	names := make([]string, 0, 8)
 	for _, s := range manifest.AllSpecs() {
 		names = append(names, string(s.Type))
