@@ -67,7 +67,7 @@ func newRestoreEnv(t *testing.T, withGit bool, opts ...func(*restoreEnv)) *resto
 	}
 	kc := &KeyCache{KeyID: testKeyID}
 	kc.DataKey[0] = 7
-	blob, err := Encrypt(packed, kc.DataKey)
+	blob, err := Encrypt(packed, kc.DataKey, machine, testKeyID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,14 +114,6 @@ func TestOfferOnlyOnFreshTree(t *testing.T) {
 	}
 	if info, err := Offer(e.base, e.acct, e.c); err != nil || info != nil {
 		t.Fatalf("one real project: %#v %v", info, err)
-	}
-}
-
-func TestOfferSkipsStaleBackup(t *testing.T) {
-	e := newRestoreEnv(t, false)
-	e.stale = true
-	if info, err := Offer(e.base, e.acct, e.c); err != nil || info != nil {
-		t.Fatalf("stale: %#v %v", info, err)
 	}
 }
 
@@ -313,5 +305,28 @@ func TestRestoreEnvFileMode(t *testing.T) {
 	fi, err := os.Stat(filepath.Join(e.projDir, "foo", ".env"))
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("%v %v", fi, err)
+	}
+}
+
+func TestRestoreClearsPendingRestore(t *testing.T) {
+	e := newRestoreEnv(t, false)
+	if err := saveState(e.base, &State{RestorePending: true, PendingGeneration: 2, PendingCreatedAt: "2026-12-01T10:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Restore(e.base, e.acct, e.c, false); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Status(e.base)
+	if err != nil || st.RestorePending || st.PendingGeneration != 0 || st.PendingCreatedAt != "" || st.LastKeyID != testKeyID {
+		t.Fatalf("state %#v %v", st, err)
+	}
+}
+
+func TestOfferReturnsStaleBackupMarked(t *testing.T) {
+	e := newRestoreEnv(t, false)
+	e.stale = true
+	info, err := Offer(e.base, e.acct, e.c)
+	if err != nil || info == nil || !info.Stale {
+		t.Fatalf("stale: %#v %v", info, err)
 	}
 }

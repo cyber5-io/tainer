@@ -75,3 +75,11 @@ func SaveKeyCache(dir string, kc *KeyCache) error {
 	}
 	return os.Rename(tmp.Name(), filepath.Join(dir, keyCacheFile))
 }
+
+// ClearKeyCache removes the cached data key from dir; absent is not an error.
+func ClearKeyCache(dir string) error {
+	if err := os.Remove(filepath.Join(dir, keyCacheFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}

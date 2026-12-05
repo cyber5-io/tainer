@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cyber5-io/tainer/pkg/tainer/accounts"
+	"github.com/cyber5-io/tainer/pkg/tainer/backup"
 )
 
 type idStub struct {
@@ -277,6 +278,9 @@ func TestWhoamiOfflineWithExpiredTokenIsUnreachable(t *testing.T) {
 func TestLogoutClearsStore(t *testing.T) {
 	dir := t.TempDir()
 	saveSession(t, dir, 10*time.Minute)
+	if err := backup.SaveKeyCache(dir, &backup.KeyCache{KeyID: "k"}); err != nil {
+		t.Fatal(err)
+	}
 	st := newIDStub(t, 0, "", "")
 	var out bytes.Buffer
 	if code := runLogout([]string{"--json"}, &out, dir, st.client()); code != 0 {
@@ -290,6 +294,9 @@ func TestLogoutClearsStore(t *testing.T) {
 	}
 	if s, _ := accounts.Load(dir); s != nil {
 		t.Error("store not cleared")
+	}
+	if kc, err := backup.LoadKeyCache(dir); kc != nil || err != nil {
+		t.Errorf("backup key left behind: %v %v", kc, err)
 	}
 }
 

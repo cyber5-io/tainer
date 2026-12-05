@@ -73,9 +73,10 @@ func treeIsFresh(baseDir string) (bool, error) {
 	return true, nil
 }
 
-// Offer returns this machine's latest non-stale backup when the tree looks
-// fresh and the backup can be decrypted with the cached key. Otherwise it
-// returns (nil, nil).
+// Offer returns this machine's backup when the tree looks fresh and a key is
+// cached, or (nil, nil) when there is nothing to offer. A backup made before
+// a password reset comes back with Stale set: it can't be opened, and the
+// caller says so instead of offering it.
 func Offer(baseDir, accountsDir string, c *accounts.Client) (*accounts.BackupInfo, error) {
 	fresh, err := treeIsFresh(baseDir)
 	if err != nil || !fresh {
@@ -97,12 +98,17 @@ func Offer(baseDir, accountsDir string, c *accounts.Client) (*accounts.BackupInf
 	if err != nil {
 		return nil, err
 	}
+	var stale *accounts.BackupInfo
 	for i := range list {
-		if list[i].Machine == machine && !list[i].Stale {
+		if list[i].Machine != machine {
+			continue
+		}
+		if !list[i].Stale {
 			return &list[i], nil
 		}
+		stale = &list[i]
 	}
-	return nil, nil
+	return stale, nil
 }
 
 // Restore downloads, decrypts and unpacks this machine's backup, then
@@ -146,7 +152,7 @@ func Restore(baseDir, accountsDir string, c *accounts.Client, overwrite bool) (*
 	if keyID != kc.KeyID {
 		return nil, errors.New("this backup was made with a different backup key")
 	}
-	packed, err := Decrypt(blob, kc.DataKey)
+	packed, err := Decrypt(blob, kc.DataKey, machine, kc.KeyID)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt backup: %w", err)
 	}
@@ -157,7 +163,14 @@ func Restore(baseDir, accountsDir string, c *accounts.Client, overwrite bool) (*
 	if err := pinControlEntry(baseDir, local); err != nil {
 		return nil, fmt.Errorf("keep this machine's control pod entry: %w", err)
 	}
-	return rematerialize(baseDir)
+	sum, err := rematerialize(baseDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := markRestored(baseDir, kc.KeyID); err != nil {
+		return sum, fmt.Errorf("record the restore: %w", err)
+	}
+	return sum, nil
 }
 
 // localControlEntry returns this machine's raw control pod registry entry,

@@ -41,7 +41,8 @@ func NewDataKey() ([32]byte, error) {
 }
 
 // seal encrypts plain with XChaCha20-Poly1305, prefixing the random nonce.
-func seal(plain []byte, key [32]byte) ([]byte, error) {
+// ad is authenticated but not encrypted.
+func seal(plain []byte, key [32]byte, ad []byte) ([]byte, error) {
 	aead, err := chacha20poly1305.NewX(key[:])
 	if err != nil {
 		return nil, err
@@ -50,11 +51,11 @@ func seal(plain []byte, key [32]byte) ([]byte, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, fmt.Errorf("generating nonce: %w", err)
 	}
-	return aead.Seal(nonce, nonce, plain, nil), nil
+	return aead.Seal(nonce, nonce, plain, ad), nil
 }
 
 // open reverses seal.
-func open(sealed []byte, key [32]byte) ([]byte, error) {
+func open(sealed []byte, key [32]byte, ad []byte) ([]byte, error) {
 	aead, err := chacha20poly1305.NewX(key[:])
 	if err != nil {
 		return nil, err
@@ -63,7 +64,7 @@ func open(sealed []byte, key [32]byte) ([]byte, error) {
 		return nil, errors.New("ciphertext too short")
 	}
 	nonce, ct := sealed[:aead.NonceSize()], sealed[aead.NonceSize():]
-	plain, err := aead.Open(nil, nonce, ct, nil)
+	plain, err := aead.Open(nil, nonce, ct, ad)
 	if err != nil {
 		return nil, errors.New("decryption failed (wrong key or corrupted data)")
 	}
@@ -72,13 +73,13 @@ func open(sealed []byte, key [32]byte) ([]byte, error) {
 
 // WrapKey encrypts the data key under the KEK.
 func WrapKey(dataKey [32]byte, kek [32]byte) ([]byte, error) {
-	return seal(dataKey[:], kek)
+	return seal(dataKey[:], kek, nil)
 }
 
 // UnwrapKey recovers the data key; fails if the KEK is wrong.
 func UnwrapKey(wrapped []byte, kek [32]byte) ([32]byte, error) {
 	var dk [32]byte
-	plain, err := open(wrapped, kek)
+	plain, err := open(wrapped, kek, nil)
 	if err != nil {
 		return dk, err
 	}
@@ -89,22 +90,36 @@ func UnwrapKey(wrapped []byte, kek [32]byte) ([32]byte, error) {
 	return dk, nil
 }
 
-// Encrypt seals plain under the data key, prefixed with the envelope version.
-func Encrypt(plain []byte, dataKey [32]byte) ([]byte, error) {
-	body, err := seal(plain, dataKey)
+// envelopeAD binds a backup blob to its envelope version, the machine it
+// belongs to and the key id it was made under, so a blob swapped onto
+// another machine or key slot fails to decrypt. The NUL separates the two
+// variable fields; neither can contain one.
+func envelopeAD(machine, keyID string) []byte {
+	ad := make([]byte, 0, 2+len(machine)+len(keyID))
+	ad = append(ad, envelopeVersion)
+	ad = append(ad, machine...)
+	ad = append(ad, 0)
+	return append(ad, keyID...)
+}
+
+// Encrypt seals plain under the data key, prefixed with the envelope version
+// and bound to machine and keyID.
+func Encrypt(plain []byte, dataKey [32]byte, machine, keyID string) ([]byte, error) {
+	body, err := seal(plain, dataKey, envelopeAD(machine, keyID))
 	if err != nil {
 		return nil, err
 	}
 	return append([]byte{envelopeVersion}, body...), nil
 }
 
-// Decrypt opens Encrypt output; unknown envelope versions are refused.
-func Decrypt(sealed []byte, dataKey [32]byte) ([]byte, error) {
+// Decrypt opens Encrypt output made for the same machine and keyID; unknown
+// envelope versions are refused.
+func Decrypt(sealed []byte, dataKey [32]byte, machine, keyID string) ([]byte, error) {
 	if len(sealed) == 0 {
 		return nil, errors.New("empty backup data")
 	}
 	if sealed[0] != envelopeVersion {
 		return nil, fmt.Errorf("unsupported backup envelope version %d", sealed[0])
 	}
-	return open(sealed[1:], dataKey)
+	return open(sealed[1:], dataKey, envelopeAD(machine, keyID))
 }

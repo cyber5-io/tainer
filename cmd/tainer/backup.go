@@ -74,7 +74,7 @@ func backupNow(out io.Writer, asJSON bool, baseDir, dir string, c *accounts.Clie
 	if !backupEnabled(dir) {
 		return accountFailTo(out, asJSON, "backup-off", backupOffMessage)
 	}
-	if err := backup.TryPush(baseDir, dir, c); err != nil {
+	if err := backup.Push(baseDir, dir, c, backup.PushOptions{Force: true}); err != nil {
 		return accountFailTo(out, asJSON, "backup-failed", err.Error())
 	}
 	st, err := backup.Status(baseDir)
@@ -153,20 +153,24 @@ func backupStatus(out io.Writer, asJSON bool, baseDir, dir string, c *accounts.C
 	machines, listed := listMachines(dir, c)
 	if asJSON {
 		return writeAccountDoc(out, struct {
-			Enabled     bool               `json:"enabled"`
-			LastAttempt string             `json:"lastAttempt,omitempty"`
-			LastSuccess string             `json:"lastSuccess,omitempty"`
-			Generation  int                `json:"generation,omitempty"`
-			Error       string             `json:"error,omitempty"`
-			KeyMismatch bool               `json:"keyMismatch,omitempty"`
-			Machines    []backupMachineDoc `json:"machines,omitempty"`
-		}{true, st.LastAttempt, st.LastSuccess, st.Generation, st.Error, st.KeyMismatch, machines})
+			Enabled     bool                 `json:"enabled"`
+			LastAttempt string               `json:"lastAttempt,omitempty"`
+			LastSuccess string               `json:"lastSuccess,omitempty"`
+			Generation  int                  `json:"generation,omitempty"`
+			Error       string               `json:"error,omitempty"`
+			KeyMismatch bool                 `json:"keyMismatch,omitempty"`
+			Restore     *restoreAvailableDoc `json:"restoreAvailable,omitempty"`
+			Machines    []backupMachineDoc   `json:"machines,omitempty"`
+		}{true, st.LastAttempt, st.LastSuccess, st.Generation, st.Error, st.KeyMismatch, restoreAvailableOf(st), machines})
 	}
 	fmt.Fprintln(out, "Settings backup: on")
 	if st.LastSuccess == "" {
 		fmt.Fprintln(out, "Last backup: none yet")
 	} else {
 		fmt.Fprintf(out, "Last backup: %s (generation %d)\n", backup.RelativeTime(st.LastSuccess, time.Now()), st.Generation)
+	}
+	if st.RestorePending {
+		fmt.Fprintln(out, restorePendingMessage(st))
 	}
 	switch {
 	case st.KeyMismatch:
@@ -222,7 +226,10 @@ func backupRestore(out io.Writer, asJSON bool, baseDir, dir string, c *accounts.
 }
 
 func printRestoreSummary(out io.Writer, sum *backup.RestoreSummary) {
-	fmt.Fprintf(out, "Restored settings: %d projects, %d folders recreated\n", sum.Projects, sum.Rematerialized)
+	fmt.Fprintf(out, "Restored settings: %d projects, %d folders recreated, %d with git remotes\n", sum.Projects, sum.Rematerialized, sum.GitRemotes)
+	if sum.Rematerialized > 0 {
+		fmt.Fprintln(out, "Config and git remotes are back; the code comes from git (run `git pull` in each recreated folder) or from your own file backup.")
+	}
 	for _, s := range sum.Skipped {
 		fmt.Fprintln(out, "  skipped "+s)
 	}

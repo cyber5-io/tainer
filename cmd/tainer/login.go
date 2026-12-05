@@ -162,47 +162,105 @@ func runLogin(args []string, stdin io.Reader, out io.Writer, dir string, c *acco
 	if err := accounts.Save(dir, sess); err != nil {
 		return accountFailTo(out, asJSON, "command-failed", "could not save the session: "+err.Error())
 	}
-	// While an offerable backup exists for this machine, nothing is pushed:
-	// a fresh tree would replace it. A quiet Offer error means no offer.
-	var offer *accounts.BackupInfo
-	if err := establishBackupKey(dir, in.Password, sess, c); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-	} else if offer, _ = backup.Offer(config.BaseDir(), dir, c); offer == nil {
-		defer func() { _ = backup.TryPush(config.BaseDir(), dir, c) }()
+	// The restore offer is interactive only. Whatever happens to it, the
+	// push that follows protects an unrestored backup by itself: it records
+	// a pending restore instead of uploading over it.
+	keyErr := establishBackupKey(dir, in.Password, sess, c)
+	if keyErr != nil {
+		fmt.Fprintln(os.Stderr, keyErr)
 	}
 	if !asJSON {
 		fmt.Fprintf(out, "Logged in as %s\n", user.Email)
-		if offer != nil {
-			offerRestore(rd, out, dir, c, offer)
+		if keyErr != nil {
+			return 0
+		}
+		restored, declined := false, false
+		if offer, _ := backup.Offer(config.BaseDir(), dir, c); offer != nil {
+			if offer.Stale {
+				fmt.Fprintln(out, staleBackupMessage)
+			} else {
+				restored = offerRestore(rd, out, dir, c, offer)
+				declined = !restored
+			}
+		}
+		if restored {
+			return 0
+		}
+		_ = backup.TryPush(config.BaseDir(), dir, c)
+		if st, err := backup.Status(config.BaseDir()); err == nil && st.RestorePending {
+			fmt.Fprintln(out, restorePendingMessage(st))
+		} else if declined {
+			fmt.Fprintln(out, "Run `tainer backup restore` to restore them later.")
 		}
 		return 0
 	}
-	return writeAccountDoc(out, struct {
-		LoggedIn bool   `json:"loggedIn"`
-		UserID   string `json:"userId"`
-		Email    string `json:"email"`
-	}{true, user.ID, user.Email})
+	doc := struct {
+		LoggedIn         bool                 `json:"loggedIn"`
+		UserID           string               `json:"userId"`
+		Email            string               `json:"email"`
+		RestoreAvailable *restoreAvailableDoc `json:"restoreAvailable,omitempty"`
+	}{LoggedIn: true, UserID: user.ID, Email: user.Email}
+	if keyErr == nil {
+		_ = backup.TryPush(config.BaseDir(), dir, c)
+		if st, err := backup.Status(config.BaseDir()); err == nil {
+			doc.RestoreAvailable = restoreAvailableOf(st)
+		}
+	}
+	return writeAccountDoc(out, doc)
+}
+
+// staleBackupMessage is shown at login when this computer's only backup was
+// made before a password reset.
+const staleBackupMessage = "A backup of this computer exists, but backups from before the password reset can't be opened."
+
+// restoreAvailableDoc is the JSON form of a pending restore.
+type restoreAvailableDoc struct {
+	CreatedAt  string `json:"createdAt,omitempty"`
+	Generation int    `json:"generation"`
+}
+
+func restoreAvailableOf(st *backup.State) *restoreAvailableDoc {
+	if st == nil || !st.RestorePending {
+		return nil
+	}
+	d := &restoreAvailableDoc{Generation: st.PendingGeneration}
+	if t := st.PendingTime(); !t.IsZero() {
+		d.CreatedAt = jsonTime(t)
+	}
+	return d
+}
+
+// restorePendingMessage tells the user a backup of this computer is waiting
+// to be restored, and how to restore or replace it.
+func restorePendingMessage(st *backup.State) string {
+	when := ""
+	if t := st.PendingTime(); !t.IsZero() {
+		when = " from " + t.Local().Format("2 Jan 2006")
+	}
+	return "A backup of this computer" + when + " hasn't been restored — `tainer backup restore` to bring it back, or `tainer backup now` to replace it."
 }
 
 // offerRestore asks whether to restore the settings backed up for this
 // computer and, on a yes, restores them. The default answer is no. A restore
-// failure is reported but never fails the login.
-func offerRestore(rd *bufio.Reader, out io.Writer, dir string, c *accounts.Client, offer *accounts.BackupInfo) {
+// failure is reported but never fails the login. It reports whether the
+// settings were restored.
+func offerRestore(rd *bufio.Reader, out io.Writer, dir string, c *accounts.Client, offer *accounts.BackupInfo) bool {
 	fmt.Fprintf(out, "Settings for this computer were backed up on %s (generation %d).\n", offer.CreatedAt.Local().Format("2 Jan 2006"), offer.Generation)
 	fmt.Fprint(out, "Restore them now? [y/N] ")
 	line, _ := rd.ReadString('\n')
 	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-		fmt.Fprintln(out, "Skipped. Run `tainer backup restore` to restore them later.")
-		return
+		fmt.Fprintln(out, "Skipped.")
+		return false
 	}
 	sum, err := backup.Restore(config.BaseDir(), dir, c, false)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tainer: restore failed:", err)
 		fmt.Fprintln(out, "Run `tainer backup restore` to try again.")
-		return
+		return false
 	}
 	printRestoreSummary(out, sum)
 	_ = backup.TryPush(config.BaseDir(), dir, c)
+	return true
 }
 
 // promptLogin asks for the email and password on the terminal. The password is
@@ -309,6 +367,9 @@ func runLogout(args []string, out io.Writer, dir string, c *accounts.Client) int
 	}
 	if err := accounts.Clear(dir); err != nil {
 		return accountFailTo(out, asJSON, "command-failed", "could not remove the session: "+err.Error())
+	}
+	if err := backup.ClearKeyCache(dir); err != nil {
+		return accountFailTo(out, asJSON, "command-failed", "could not remove the backup key: "+err.Error())
 	}
 	if !asJSON {
 		fmt.Fprintln(out, "Logged out")

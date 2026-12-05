@@ -25,6 +25,7 @@ type backupEnv struct {
 	failUpload       bool
 	keyID            string // key id the stub reports for the stored backup
 	stored           []byte // blob served for download; nil means no backup
+	storedStale      bool   // the stored backup predates a password reset
 	kc               *backup.KeyCache
 }
 
@@ -53,7 +54,11 @@ func newBackupEnv(t *testing.T) *backupEnv {
 				_, _ = w.Write([]byte(`{"backups":[]}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"backups":[{"machine":"` + e.machine + `","label":"This Mac","generation":3,"stale":false,"created_at":"2026-12-01T10:00:00Z"},{"machine":"other","label":"Old Mac","generation":1,"stale":true,"created_at":"2026-11-01T10:00:00Z"}]}`))
+			stale := "false"
+			if e.storedStale {
+				stale = "true"
+			}
+			_, _ = w.Write([]byte(`{"backups":[{"machine":"` + e.machine + `","label":"This Mac","generation":3,"stale":` + stale + `,"created_at":"2026-12-01T10:00:00Z"},{"machine":"other","label":"Old Mac","generation":1,"stale":true,"created_at":"2026-11-01T10:00:00Z"}]}`))
 		case r.URL.Path == "/v1/backups/"+e.machine && r.Method == "GET":
 			w.Header().Set("x-key-id", e.keyID)
 			w.Header().Set("x-stale", "false")
@@ -106,7 +111,7 @@ func (e *backupEnv) storeBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.stored, err = backup.Encrypt(packed, e.kc.DataKey); err != nil {
+	if e.stored, err = backup.Encrypt(packed, e.kc.DataKey, e.machine, e.kc.KeyID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -226,6 +231,16 @@ func TestBackupRestoreJSON(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(e.home, "dev", "foo", "tainer.yaml")); err != nil {
 		t.Errorf("project folder not recreated: %v", err)
+	}
+}
+
+func TestRestoreSummaryCopy(t *testing.T) {
+	var out bytes.Buffer
+	printRestoreSummary(&out, &backup.RestoreSummary{Projects: 3, Rematerialized: 2, GitRemotes: 1})
+	for _, want := range []string{"Restored settings: 3 projects, 2 folders recreated, 1 with git remotes", "Config and git remotes are back; the code comes from git"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q:\n%s", want, out.String())
+		}
 	}
 }
 
@@ -359,6 +374,92 @@ func TestLoginJSONNeverPromptsButProtectsBackup(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "Restore") || e.uploads != 0 {
 		t.Errorf("uploads %d out %s", e.uploads, out.String())
+	}
+	d := docOf(t, out.String())
+	ra, _ := d["restoreAvailable"].(map[string]any)
+	if ra == nil || ra["generation"] != float64(3) || ra["createdAt"] != "2026-12-01T10:00:00.000Z" {
+		t.Errorf("restoreAvailable %v", d["restoreAvailable"])
+	}
+}
+
+func TestLoginJSONWithoutBackupHasNoRestoreAvailable(t *testing.T) {
+	e := newBackupEnv(t)
+	e.serveKeyFor(t, "s3cret")
+	var out bytes.Buffer
+	in := strings.NewReader(`{"email":"leni@example.com","password":"s3cret"}`)
+	if code := runLogin([]string{"--json"}, in, &out, e.acct, e.st.client()); code != 0 {
+		t.Fatalf("exit %d: %s", code, out.String())
+	}
+	if d := docOf(t, out.String()); d["restoreAvailable"] != nil || e.uploads != 1 {
+		t.Errorf("uploads %d doc %v", e.uploads, d)
+	}
+}
+
+// The tree is no longer fresh (a project was made before logging in), so no
+// offer is shown, but the stored backup is still protected and announced.
+func TestLoginOnBusyTreeProtectsBackupAndSaysSo(t *testing.T) {
+	e := newBackupEnv(t)
+	e.storeBackup(t)
+	e.serveKeyFor(t, "s3cret")
+	if err := os.WriteFile(filepath.Join(e.base, "projects.json"), []byte(`{"projects":{"new":{"path":"/x"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out := e.loginWith(t, "leni@example.com\ns3cret\n")
+	if code != 0 || e.uploads != 0 {
+		t.Fatalf("exit %d uploads %d: %s", code, e.uploads, out)
+	}
+	if strings.Contains(out, "Restore them now?") || !strings.Contains(out, "A backup of this computer from 1 Dec 2026 hasn't been restored — `tainer backup restore` to bring it back, or `tainer backup now` to replace it.") {
+		t.Errorf("output:\n%s", out)
+	}
+}
+
+func TestLoginSaysStaleBackupCannotBeOpened(t *testing.T) {
+	e := newBackupEnv(t)
+	e.storeBackup(t)
+	e.storedStale = true
+	e.serveKeyFor(t, "s3cret")
+	code, out := e.loginWith(t, "leni@example.com\ns3cret\n")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if strings.Contains(out, "Restore them now?") || !strings.Contains(out, "backups from before the password reset can't be opened") {
+		t.Errorf("output:\n%s", out)
+	}
+	if e.uploads != 1 {
+		t.Errorf("stale backup should not block the first push (uploads %d)", e.uploads)
+	}
+}
+
+// A declined offer, then a settings command, then `backup now`.
+func TestDeclinedThenQuietPushThenBackupNow(t *testing.T) {
+	e := newBackupEnv(t)
+	e.storeBackup(t)
+	e.serveKeyFor(t, "s3cret")
+	if code, out := e.loginWith(t, "leni@example.com\ns3cret\nn\n"); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if err := os.WriteFile(filepath.Join(e.base, "networks.json"), []byte(`{"mode":"compat"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.TryPush(e.base, e.acct, e.st.client()); err != nil {
+		t.Fatal(err)
+	}
+	if e.uploads != 0 {
+		t.Fatalf("quiet push replaced the unrestored backup (uploads %d)", e.uploads)
+	}
+	_, human := e.run("status")
+	if !strings.Contains(human, "hasn't been restored") {
+		t.Errorf("status does not mention the pending restore:\n%s", human)
+	}
+	_, js := e.run("status", "--json")
+	if ra, _ := docOf(t, js)["restoreAvailable"].(map[string]any); ra == nil || ra["generation"] != float64(3) {
+		t.Errorf("status json: %s", js)
+	}
+	if code, out := e.run("now", "--json"); code != 0 || e.uploads != 1 {
+		t.Fatalf("backup now: exit %d uploads %d: %s", code, e.uploads, out)
+	}
+	if st, _ := backup.Status(e.base); st == nil || st.RestorePending {
+		t.Errorf("pending not cleared: %#v", st)
 	}
 }
 

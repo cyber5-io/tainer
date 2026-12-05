@@ -2,17 +2,13 @@ package main
 
 import (
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/cyber5-io/tainer/pkg/tainer/accounts"
 	"github.com/cyber5-io/tainer/pkg/tainer/backup"
 	"github.com/cyber5-io/tainer/pkg/tainer/config"
 )
-
-const backupKeyCacheFile = "backup-key.json"
 
 // establishBackupKey makes sure this machine holds the account's settings
 // backup data key, cached in dir. The key is created on the first login of the
@@ -45,10 +41,10 @@ func establishBackupKey(dir, password string, s *accounts.Session, c *accounts.C
 	if err != nil {
 		// The server key was wrapped under a different password (after a
 		// reset). Leave the record alone; the server drops it on reset.
-		if rerr := os.Remove(filepath.Join(dir, backupKeyCacheFile)); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		if rerr := backup.ClearKeyCache(dir); rerr != nil {
 			return fmt.Errorf("settings backup: %w", rerr)
 		}
-		fmt.Fprintln(os.Stderr, "settings backup: a new key will be created on your next login")
+		fmt.Fprintln(os.Stderr, "settings backup is off: the account's backup key was made with a different password")
 		return nil
 	}
 	if err := backup.SaveKeyCache(dir, &backup.KeyCache{KeyID: rec.KeyID, DataKey: dk}); err != nil {
