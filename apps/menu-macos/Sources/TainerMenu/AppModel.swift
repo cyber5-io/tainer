@@ -12,9 +12,22 @@ final class AppModel {
 
     private let actions: ActionRunner
     private let lister: ListRefresher
+    private let account: AccountRefresher
     private var listLoop: Task<Void, Never>?
 
+    /// Last known login state; `unknown` until the first `whoami` answers.
+    private(set) var loginState: LoginState = .unknown
+
     func refreshList() async { await lister.refresh() }
+
+    func refreshLoginState() async { loginState = await account.fetch() }
+
+    /// Menu open: the project list and the login state refresh side by side.
+    func onMenuOpen() async {
+        async let login: Void = refreshLoginState()
+        await refreshList()
+        await login
+    }
 
     func onAction(_ action: PodAction, _ pod: String?) {
         let actions = self.actions
@@ -105,6 +118,7 @@ final class AppModel {
         let pulse = self.pulse
         actions = ActionRunner(state: state)
         lister = ListRefresher(state: state)
+        account = AccountRefresher()
         pulse.sync(state.engine)
         // Safety net for an update that was interrupted: bring back the pods it stopped.
         let updates = self.updates
