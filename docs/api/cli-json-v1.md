@@ -478,7 +478,7 @@ For tools running in a pod (the control webapp), CyberStack exposes the CLI over
 | `POST /v1/cli/{cmd}` | Body `{"args":["..."]}`. Runs `tainer {cmd} --json <args>` (argv exec, no shell) and relays stdout. `logs`, `exec` and `watch` stream as `application/x-ndjson`; the rest return `application/json`. |
 | `GET /v1/watch` | The event stream (section 3), same lines as `tainer watch --json`. |
 
-`{cmd}` must be one of: `status`, `list`, `init`, `start`, `stop`, `restart`, `destroy`, `db`, `update`, `network`, `doctor`, `logs`, `exec`, `config`, `api`, `watch`, `login`, `signup`, `password-reset`, `logout`, `whoami`, `backup`. The request body may also carry an optional `"stdin"` string, which the gateway writes to the CLI's standard input; it is permitted only for `login` and `signup` (which read their credentials there) and refused for every other command. Anything else (`ssh`, `menu`, ...) is refused. The gateway adds `--json` itself and drops any `--json` or `--json=...` in your args that comes before a bare `--`.
+`{cmd}` must be one of: `status`, `list`, `init`, `start`, `stop`, `restart`, `destroy`, `db`, `update`, `network`, `doctor`, `logs`, `exec`, `config`, `api`, `watch`, `login`, `signup`, `password-reset`, `logout`, `whoami`. The request body may also carry an optional `"stdin"` string, which the gateway writes to the CLI's standard input; it is permitted only for `login` and `signup` (which read their credentials there) and refused for every other command. Anything else (`ssh`, `menu`, ...) is refused. The gateway adds `--json` itself and drops any `--json` or `--json=...` in your args that comes before a bare `--`.
 
 ### Authentication
 
@@ -628,4 +628,6 @@ The access token is refreshed first when it has less than 60 seconds left. If th
 {"v": 1, "restored": true, "projects": 2, "rematerialized": 2, "gitRemotes": 1, "skipped": []}
 ```
 
-`login` in a terminal offers this restore (default no) when it finds a fresh install with a backup for the computer. `login --json` never prompts. While such a backup exists and has not been restored, login does not upload, so the stored backup is not replaced.
+`backup` is CLI-only for now: the gateway does not run it, so it is not in the `{cmd}` list in section 8 even though `tainer api --json` lists it as accepting `--json`.
+
+Interactive `login` offers this restore (default no) when it finds a fresh install with a backup for the computer; a closed stdin counts as No. The offer is skipped with `--json`, which never prompts. While such a backup exists and has not been restored, login does not upload, so the stored backup is not replaced.
