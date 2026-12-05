@@ -21,14 +21,18 @@ func (d *run) checkBackup(context.Context) {
 	}
 	d.start(backupCheck)
 	sess, _ := accounts.Load(d.opts.AccountsDir)
+	kc, _ := backup.LoadKeyCache(d.opts.AccountsDir)
 	st, err := backup.Status(d.opts.BaseDir)
-	d.add(backupResult(st, err, sess != nil, time.Now()))
+	d.add(backupResult(st, err, sess != nil && kc != nil, time.Now()))
 }
 
-func backupResult(st *backup.State, err error, loggedIn bool, now time.Time) Result {
+// backupResult renders the check. enabled means a session and a cached
+// backup key are both present: a session alone (every user logged in before
+// backups existed) still has backups off until the next login.
+func backupResult(st *backup.State, err error, enabled bool, now time.Time) Result {
 	r := Result{Name: backupCheck, Status: StatusOK}
 	switch {
-	case !loggedIn:
+	case !enabled:
 		r.Detail = "settings backup is off on this machine"
 		r.Hint = "run `tainer login` to turn it on"
 	case err != nil && !errors.Is(err, os.ErrNotExist):
@@ -37,6 +41,13 @@ func backupResult(st *backup.State, err error, loggedIn bool, now time.Time) Res
 		r.Hint = "run `tainer backup now`"
 	case err != nil:
 		r.Detail = "no settings backup yet"
+	case st.RestorePending:
+		r.Status = StatusWarn
+		r.Detail = "a backup of this computer hasn't been restored"
+		if t := st.PendingTime(); !t.IsZero() {
+			r.Detail = "a backup of this computer from " + t.Local().Format("2 Jan 2006") + " hasn't been restored"
+		}
+		r.Hint = "run `tainer backup restore` to bring it back, or `tainer backup now` to replace it"
 	case st.KeyMismatch:
 		r.Status = StatusWarn
 		r.Detail = "settings backup is paused"

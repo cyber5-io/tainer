@@ -35,6 +35,7 @@ func TestBackupResultForEachState(t *testing.T) {
 		{"just now", ok(10 * time.Second), nil, true, StatusOK, "settings backed up just now", ""},
 		{"key mismatch", &backup.State{KeyMismatch: true, Error: "x"}, nil, true, StatusWarn, "settings backup is paused", "log in again to resume backups"},
 		{"recorded error", &backup.State{Error: "upload failed", LastSuccess: now.Add(-time.Hour).Format(time.RFC3339)}, nil, true, StatusWarn, "last settings backup failed: upload failed", "tainer backup now"},
+		{"restore pending", &backup.State{RestorePending: true, PendingGeneration: 3, PendingCreatedAt: "2026-12-01T10:00:00Z"}, nil, true, StatusWarn, "a backup of this computer from 1 Dec 2026 hasn't been restored", "`tainer backup restore` to bring it back, or `tainer backup now` to replace it"},
 		{"unreadable state", nil, errors.New("parse backup-state.json: bad"), true, StatusWarn, "couldn't read the settings backup state", ""},
 	}
 	for _, c := range cases {
@@ -58,6 +59,16 @@ func TestCheckBackupReadsStateAndSession(t *testing.T) {
 		t.Fatalf("logged out: %+v", d.report.Results)
 	}
 	if err := accounts.Save(acct, &accounts.Session{Email: "a@b.c", UserID: "u", RefreshToken: "r"}); err != nil {
+		t.Fatal(err)
+	}
+	// A session without a cached backup key (everyone logged in before
+	// backups existed) still has backups off.
+	d = &run{opts: Options{BaseDir: base, AccountsDir: acct}}
+	d.checkBackup(context.Background())
+	if r := d.report.Results[0]; r.Status != StatusOK || r.Detail != "settings backup is off on this machine" || r.Hint != "run `tainer login` to turn it on" {
+		t.Fatalf("session without key: %+v", r)
+	}
+	if err := backup.SaveKeyCache(acct, &backup.KeyCache{KeyID: "k1"}); err != nil {
 		t.Fatal(err)
 	}
 	state := `{"last_success":"` + time.Now().Add(-5*time.Minute).UTC().Format(time.RFC3339) + `"}`
