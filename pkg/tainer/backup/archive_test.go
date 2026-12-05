@@ -184,3 +184,15 @@ func TestAllowlistIsCopy(t *testing.T) {
 		t.Error("Allowlist must return a copy")
 	}
 }
+
+func TestManifestCountsWrapperShape(t *testing.T) {
+	base := t.TempDir()
+	writeFile(t, base, "projects.json", `{"projects":{"a":{"type":"php"},"b":{"type":"nodejs"}}}`, 0o600)
+	_, m, err := Pack(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Projects != 2 {
+		t.Errorf("Projects = %d, want 2", m.Projects)
+	}
+}

@@ -135,7 +135,8 @@ func writeEntry(tw *tar.Writer, name string, mode fs.FileMode, data []byte) erro
 	return err
 }
 
-// countProjects accepts projects.json as either a JSON array or an object keyed by project.
+// countProjects accepts projects.json as the real wrapper {"projects": {name: ...}},
+// a JSON array, or a plain object keyed by project.
 func countProjects(data []byte) int {
 	var arr []json.RawMessage
 	if json.Unmarshal(data, &arr) == nil {
@@ -143,6 +144,12 @@ func countProjects(data []byte) int {
 	}
 	var obj map[string]json.RawMessage
 	if json.Unmarshal(data, &obj) == nil {
+		if raw, ok := obj["projects"]; ok {
+			var inner map[string]json.RawMessage
+			if json.Unmarshal(raw, &inner) == nil {
+				return len(inner)
+			}
+		}
 		return len(obj)
 	}
 	return 0
