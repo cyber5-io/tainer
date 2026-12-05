@@ -31,6 +31,7 @@ var configFiles = []string{
 	".env",
 	".tainer-authorized_keys",
 	".tainer.local.yaml",
+	".git/config",
 }
 
 // Backup copies project config files from projectDir into the backup location
@@ -187,6 +188,9 @@ func FindBackupForPath(dir string) (string, bool) {
 }
 
 func copyFile(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return err
+	}
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return err

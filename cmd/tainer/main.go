@@ -84,6 +84,7 @@ func main() {
 		cmdDoctor(os.Args[2:])
 	case "init":
 		cmdInit(os.Args[2:])
+		pushBackup()
 	case "start":
 		cmdStart(os.Args[2:])
 	case "stop":
@@ -92,6 +93,7 @@ func main() {
 		cmdRestart(os.Args[2:])
 	case "destroy":
 		cmdDestroy(os.Args[2:])
+		pushBackup()
 	case "exec":
 		cmdExec(os.Args[2:])
 	case "logs":
@@ -3539,6 +3541,7 @@ func cmdNetwork(args []string) {
 			os.Exit(2)
 		}
 		runNetworkSet(mode, rest[2])
+		pushBackup()
 	default:
 		fmt.Fprintln(os.Stderr, "tainer: unknown network subcommand:", rest[1])
 		os.Exit(2)

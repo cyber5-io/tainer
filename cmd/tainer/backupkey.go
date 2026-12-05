@@ -9,6 +9,7 @@ import (
 
 	"github.com/cyber5-io/tainer/pkg/tainer/accounts"
 	"github.com/cyber5-io/tainer/pkg/tainer/backup"
+	"github.com/cyber5-io/tainer/pkg/tainer/config"
 )
 
 const backupKeyCacheFile = "backup-key.json"
@@ -54,4 +55,14 @@ func establishBackupKey(dir, password string, s *accounts.Session, c *accounts.C
 		return fmt.Errorf("settings backup: %w", err)
 	}
 	return nil
+}
+
+// pushBackup is the best-effort settings backup run after a command's own
+// success output. It never affects the command's exit path.
+func pushBackup() {
+	dir, err := accountsDir()
+	if err != nil {
+		return
+	}
+	_ = backup.TryPush(config.BaseDir(), dir, accounts.NewClient())
 }

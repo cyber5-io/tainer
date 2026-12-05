@@ -46,6 +46,7 @@ func cmdConfigSet(args []string) {
 	}
 	res, err := configSet(args[0], args[1], project)
 	must(err)
+	defer pushBackup()
 	if jsonActive {
 		emitConfigSetJSON(res)
 		return
