@@ -16,7 +16,7 @@ import (
 var maxBackupBody int64 = 256 << 20
 
 // maxJSONBody caps the small JSON replies of the backup endpoints.
-const maxJSONBody = 1 << 20
+var maxJSONBody int64 = 1 << 20
 
 // BackupKey is the account's wrapped backup data key record.
 type BackupKey struct {
@@ -57,7 +57,7 @@ func (w backupKeyWire) decode() (*BackupKey, error) {
 // none exists yet.
 func (c *Client) GetBackupKey(accessToken string) (*BackupKey, error) {
 	var w backupKeyWire
-	if err := c.do("GET", "/v1/backup-key", accessToken, nil, &w); err != nil {
+	if err := c.getJSON("/v1/backup-key", accessToken, &w); err != nil {
 		if ae, ok := err.(*APIError); ok && ae.Status == 404 {
 			return nil, nil
 		}
@@ -124,7 +124,7 @@ func (c *Client) ListBackups(accessToken string) ([]BackupInfo, error) {
 	var out struct {
 		Backups []BackupInfo `json:"backups"`
 	}
-	if err := c.do("GET", "/v1/backups", accessToken, nil, &out); err != nil {
+	if err := c.getJSON("/v1/backups", accessToken, &out); err != nil {
 		return nil, err
 	}
 	return out.Backups, nil
@@ -144,6 +144,22 @@ func (c *Client) DownloadBackup(accessToken, machine, gen string) (blob []byte, 
 		return nil, "", "", false, apiErr(resp.StatusCode, data)
 	}
 	return data, resp.Header.Get("x-key-id"), resp.Header.Get("x-label"), resp.Header.Get("x-stale") == "true", nil
+}
+
+// getJSON is a GET whose JSON reply is read through raw, so an oversized
+// body is an explicit error rather than silent truncation.
+func (c *Client) getJSON(path, bearer string, out any) error {
+	resp, data, err := c.raw("GET", path, bearer, "", nil, nil, maxJSONBody)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return apiErr(resp.StatusCode, data)
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("decode %s response: %w", path, err)
+	}
+	return nil
 }
 
 func asciiHeader(s string) string {
@@ -199,7 +215,7 @@ func (c *Client) raw(method, path, bearer, contentType string, headers map[strin
 		return nil, nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, nil, fmt.Errorf("accounts service response exceeds the %d MiB limit", (limit+(1<<20)-1)>>20)
+		return nil, nil, fmt.Errorf("accounts service response exceeds the %d-byte limit", limit)
 	}
 	return resp, data, nil
 }

@@ -203,3 +203,20 @@ func TestDownloadBackupAtCapOK(t *testing.T) {
 		t.Fatalf("got %d %v", len(b), err)
 	}
 }
+
+func TestJSONCallsOverCapError(t *testing.T) {
+	old := maxJSONBody
+	maxJSONBody = 16
+	defer func() { maxJSONBody = old }()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"key_id":"k1","wrapped_key":"AQID","kdf_salt":"BAUG","backups":[]}`))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	if k, err := c.GetBackupKey("T"); err == nil || k != nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("GetBackupKey: %#v %v", k, err)
+	}
+	if l, err := c.ListBackups("T"); err == nil || l != nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("ListBackups: %#v %v", l, err)
+	}
+}
