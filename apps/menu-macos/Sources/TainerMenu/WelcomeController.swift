@@ -90,7 +90,31 @@ final class WelcomeController {
 
     func createAccount() { go(WelcomeLinks.signup) }
     func signIn() { go(WelcomeLinks.signIn) }
-    func skip() { presenter.close() }
+    func skip() {
+        cancelPending()
+        presenter.close()
+    }
+
+    /// The window's close button: same as Skip, without closing again.
+    func windowClosed() { cancelPending() }
+
+    private func cancelPending() {
+        pending = nil
+        capTask?.cancel()
+        capTask = nil
+        model.starting = false
+    }
+
+    /// Waits for the login state (at most `wait`; a timeout counts as unknown, which still shows
+    /// the welcome), then runs `onLaunch`. The refresh is not awaited past the timeout.
+    func launch(refresh: @escaping () async -> Void, wait: Duration = .seconds(2)) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let once = ResumeOnce(c)
+            Task { @MainActor in await refresh(); once.fire() }
+            Task { @MainActor in try? await Task.sleep(for: wait); once.fire() }
+        }
+        onLaunch()
+    }
 
     /// Called whenever the stack's health changes.
     func readinessChanged() {
@@ -127,5 +151,15 @@ final class WelcomeController {
         browser.open(url)
         presenter.close()
         afterOpen()
+    }
+}
+
+@MainActor
+private final class ResumeOnce {
+    private var continuation: CheckedContinuation<Void, Never>?
+    init(_ c: CheckedContinuation<Void, Never>) { continuation = c }
+    func fire() {
+        continuation?.resume()
+        continuation = nil
     }
 }

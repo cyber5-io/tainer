@@ -117,4 +117,35 @@ final class WelcomeControllerTests: XCTestCase {
         XCTAssertEqual(closes, 1)
         XCTAssertTrue(opened.isEmpty)
     }
+
+    func testSkipWhileStartingCancelsPendingOpen() async {
+        let c = makeController(cap: { try? await Task.sleep(for: .milliseconds(50)) })
+        c.onLaunch()
+        c.createAccount()
+        c.skip()
+        XCTAssertFalse(c.model.starting)
+        ready = true
+        c.readinessChanged()
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(opened.isEmpty)
+    }
+
+    func testWindowCloseWhileStartingCancelsPendingOpen() async {
+        let c = makeController(cap: { try? await Task.sleep(for: .milliseconds(50)) })
+        c.onLaunch()
+        c.signIn()
+        c.windowClosed()
+        XCTAssertFalse(c.model.starting)
+        ready = true
+        c.readinessChanged()
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(opened.isEmpty)
+    }
+
+    func testLaunchProceedsWhenLoginRefreshHangs() async {
+        let c = makeController()
+        await c.launch(refresh: { try? await Task.sleep(for: .seconds(3600)) }, wait: .milliseconds(20))
+        XCTAssertEqual(shows, 1)
+        XCTAssertEqual(kicks, 1)
+    }
 }

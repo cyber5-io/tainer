@@ -151,10 +151,7 @@ final class AppModel {
             afterOpen: { login.refreshInBackground() })
         welcomePresenter.controller = welcome
         self.welcome = welcome
-        Task {
-            await login.refresh()
-            welcome.onLaunch()
-        }
+        Task { await welcome.launch(refresh: { await login.refresh() }) }
         if let cli = CLILocator.find() {
             watch = WatchClient(executable: cli) { update in
                 state.apply(update)

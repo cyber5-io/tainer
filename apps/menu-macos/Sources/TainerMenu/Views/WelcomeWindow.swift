@@ -53,7 +53,7 @@ struct WelcomeView: View {
 
 /// Hosts the welcome view in one reusable, fixed-size window.
 @MainActor
-final class WelcomeWindowPresenter: WelcomePresenting {
+final class WelcomeWindowPresenter: NSObject, WelcomePresenting, NSWindowDelegate {
     private var window: NSWindow?
     var controller: WelcomeController?
 
@@ -65,6 +65,7 @@ final class WelcomeWindowPresenter: WelcomePresenting {
             w.title = "Welcome to Tainer"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
+            w.delegate = self
             w.center()
             window = w
         }
@@ -73,4 +74,6 @@ final class WelcomeWindowPresenter: WelcomePresenting {
     }
 
     func close() { window?.orderOut(nil) }
+
+    func windowWillClose(_ notification: Notification) { controller?.windowClosed() }
 }
