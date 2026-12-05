@@ -22,8 +22,6 @@ final class AppModel {
 
     func refreshList() async { await lister.refresh() }
 
-    func refreshLoginState() async { await login.refresh() }
-
     /// Grey-row entry point (no flag write, no stack start).
     func showWelcome() { welcome?.showWelcome(autostart: false) }
 

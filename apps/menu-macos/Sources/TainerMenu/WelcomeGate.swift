@@ -27,7 +27,7 @@ struct WelcomeGate {
     /// permissions problem can never trap the user in a welcome loop.
     func shouldShow(login: LoginState) -> Bool {
         if case .signedIn = login {
-            markWelcomed()
+            if !FileManager.default.fileExists(atPath: flagURL.path) { markWelcomed() }
             return false
         }
         if FileManager.default.fileExists(atPath: flagURL.path) { return false }

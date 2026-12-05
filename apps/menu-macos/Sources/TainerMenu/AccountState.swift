@@ -60,17 +60,23 @@ final class LoginTracker {
 
     init(refresher: AccountRefresher = AccountRefresher()) { self.refresher = refresher }
 
+    /// Joins a refresh already running instead of starting a second `whoami`.
     func refresh() async {
-        let fetched = await refresher.fetch()
-        if fetched != .unknown { state = fetched }
+        await start().value
     }
 
     /// Returns at once; a refresh already running is not doubled up.
-    func refreshInBackground() {
-        guard inFlight == nil else { return }
-        inFlight = Task { [weak self] in
-            await self?.refresh()
-            self?.inFlight = nil
+    func refreshInBackground() { _ = start() }
+
+    private func start() -> Task<Void, Never> {
+        if let running = inFlight { return running }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            let fetched = await self.refresher.fetch()
+            if fetched != .unknown { self.state = fetched }
+            self.inFlight = nil
         }
+        inFlight = task
+        return task
     }
 }
