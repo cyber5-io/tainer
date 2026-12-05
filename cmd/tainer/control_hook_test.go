@@ -38,6 +38,12 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("XDG_CONFIG_HOME", xdg)
+	// The deferred pushBackup in config set (and any accounts.Ensure) resolves
+	// the real ~/.cyberstack when TAINER_ACCOUNTS_DIR is unset; with a cached
+	// backup key there, a test run could refresh the user's real session or
+	// upload a scratch tree over their real backup.
+	os.Setenv("TAINER_ACCOUNTS_DIR", filepath.Join(xdg, "accounts"))
+	os.Setenv("HOME", xdg)
 	os.Setenv("TAINER_CMD_TEST_ISOLATED", "1")
 	code := m.Run()
 	os.RemoveAll(xdg)
