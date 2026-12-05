@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -170,5 +171,35 @@ func TestDownloadBackupNoGenAndError(t *testing.T) {
 	var ae *APIError
 	if !errors.As(err, &ae) || ae.Status != 404 {
 		t.Fatalf("got %#v", err)
+	}
+}
+
+func TestDownloadBackupOverCapErrors(t *testing.T) {
+	old := maxBackupBody
+	maxBackupBody = 16
+	defer func() { maxBackupBody = old }()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(bytes.Repeat([]byte("x"), 17))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	b, _, _, _, err := c.DownloadBackup("T", "m1", "")
+	if err == nil || b != nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("got %q %v", b, err)
+	}
+}
+
+func TestDownloadBackupAtCapOK(t *testing.T) {
+	old := maxBackupBody
+	maxBackupBody = 16
+	defer func() { maxBackupBody = old }()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(bytes.Repeat([]byte("x"), 16))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	b, _, _, _, err := c.DownloadBackup("T", "m1", "")
+	if err != nil || len(b) != 16 {
+		t.Fatalf("got %d %v", len(b), err)
 	}
 }

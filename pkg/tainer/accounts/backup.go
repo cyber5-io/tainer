@@ -13,7 +13,10 @@ import (
 )
 
 // maxBackupBody caps what the client will read for a backup download.
-const maxBackupBody = 256 << 20
+var maxBackupBody int64 = 256 << 20
+
+// maxJSONBody caps the small JSON replies of the backup endpoints.
+const maxJSONBody = 1 << 20
 
 // BackupKey is the account's wrapped backup data key record.
 type BackupKey struct {
@@ -73,7 +76,7 @@ func (c *Client) PutBackupKey(accessToken string, wrapped, salt []byte) (*Backup
 	if err != nil {
 		return nil, err
 	}
-	resp, data, err := c.raw("PUT", "/v1/backup-key", accessToken, "application/json", nil, body, 1<<20)
+	resp, data, err := c.raw("PUT", "/v1/backup-key", accessToken, "application/json", nil, body, maxJSONBody)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +103,7 @@ func (c *Client) PutBackupKey(accessToken string, wrapped, salt []byte) (*Backup
 // generation. Non-ASCII characters in label are replaced.
 func (c *Client) UploadBackup(accessToken, machine, keyID, label string, blob []byte) (int, error) {
 	hdr := map[string]string{"x-key-id": keyID, "x-label": asciiHeader(label)}
-	resp, data, err := c.raw("PUT", "/v1/backups/"+url.PathEscape(machine), accessToken, "application/octet-stream", hdr, blob, 1<<20)
+	resp, data, err := c.raw("PUT", "/v1/backups/"+url.PathEscape(machine), accessToken, "application/octet-stream", hdr, blob, maxJSONBody)
 	if err != nil {
 		return 0, err
 	}
@@ -191,9 +194,12 @@ func (c *Client) raw(method, path, bearer, contentType string, headers map[strin
 		return nil, nil, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, nil, fmt.Errorf("accounts service response exceeds the %d MiB limit", (limit+(1<<20)-1)>>20)
 	}
 	return resp, data, nil
 }
