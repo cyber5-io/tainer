@@ -123,6 +123,11 @@ type Options struct {
 	// running pod, so the figure matches `tainer list` and the control
 	// dashboard instead of only engine-known pods.
 	RegisteredPods []string
+
+	// AccountsDir and BaseDir locate the signed-in account and the config
+	// tree; the settings backup check runs only when both are set.
+	AccountsDir string
+	BaseDir     string
 }
 
 // countStopped is the registry-wide stopped figure: every registered
@@ -158,6 +163,7 @@ func Run(ctx context.Context, opts Options) Report {
 	d.checkDNS(ctx)
 	d.checkSSHConfig()
 	d.checkLoginItem(ctx)
+	d.checkBackup(ctx)
 	d.checkPods(ctx, eng)
 
 	return d.report

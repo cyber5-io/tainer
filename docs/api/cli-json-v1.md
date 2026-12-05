@@ -42,7 +42,7 @@ Add `--json` to a command to get this output. The gateway (section 8) always add
 `tainer api --json` lists every command that accepts `--json`. `stream` is true for commands that emit NDJSON instead of one document.
 
 ```json
-{"v":1,"commands":[{"name":"status","json":true,"stream":false},{"name":"list","json":true,"stream":false},{"name":"init","json":true,"stream":false},{"name":"start","json":true,"stream":false},{"name":"stop","json":true,"stream":false},{"name":"restart","json":true,"stream":false},{"name":"destroy","json":true,"stream":false},{"name":"db","json":true,"stream":false},{"name":"update","json":true,"stream":false},{"name":"network","json":true,"stream":false},{"name":"doctor","json":true,"stream":false},{"name":"logs","json":true,"stream":true},{"name":"exec","json":true,"stream":true},{"name":"config","json":true,"stream":false},{"name":"api","json":true,"stream":false},{"name":"watch","json":true,"stream":true},{"name":"login","json":true,"stream":false},{"name":"signup","json":true,"stream":false},{"name":"password-reset","json":true,"stream":false},{"name":"logout","json":true,"stream":false},{"name":"whoami","json":true,"stream":false}]}
+{"v":1,"commands":[{"name":"status","json":true,"stream":false},{"name":"list","json":true,"stream":false},{"name":"init","json":true,"stream":false},{"name":"start","json":true,"stream":false},{"name":"stop","json":true,"stream":false},{"name":"restart","json":true,"stream":false},{"name":"destroy","json":true,"stream":false},{"name":"db","json":true,"stream":false},{"name":"update","json":true,"stream":false},{"name":"network","json":true,"stream":false},{"name":"doctor","json":true,"stream":false},{"name":"logs","json":true,"stream":true},{"name":"exec","json":true,"stream":true},{"name":"config","json":true,"stream":false},{"name":"api","json":true,"stream":false},{"name":"watch","json":true,"stream":true},{"name":"login","json":true,"stream":false},{"name":"signup","json":true,"stream":false},{"name":"password-reset","json":true,"stream":false},{"name":"logout","json":true,"stream":false},{"name":"whoami","json":true,"stream":false},{"name":"backup","json":true,"stream":false}]}
 ```
 
 Without `--json`, `tainer api` and `tainer watch` print a plain-text usage error on stderr and exit 1. They have no human mode.
@@ -108,6 +108,9 @@ Example of an error with a document-shaped command:
 | `exec-failed` | The command could not be started in the container. |
 | `role-not-found` | The project has no container with that role. |
 | `logs-unavailable` | Logs could not be read, or a line exceeded 4 MiB. |
+| `backup-off` | `backup now`: settings backup is not turned on on this machine (not logged in, or no backup key yet). |
+| `backup-failed` | `backup now`: the backup could not be made. The message says why; `log in again to resume backups` means the account's backup key changed. |
+| `restore-failed` | `backup restore`: nothing was restored. The message says why, e.g. the machine already has projects (use `--overwrite`), or the backup was made with a different backup key. |
 | `login-failed` | `login`: the email or password is wrong. |
 | `email-unverified` | `login`: the account's email address is not verified yet. |
 | `too-many-attempts` | `login`, `signup`, `password-reset`: too many attempts; try again later. |
@@ -383,6 +386,8 @@ The `fixed` array above appears because the example was run with `--fix`.
 
 On macOS a `login item` check reports whether Tainer Menu opens at login: `ok` when it does or when the menu app isn't installed, `warn` (with a hint naming the exact System Settings path, which macOS 15 renamed to Login Items & Extensions) when it waits for approval, isn't registered, can't be found, or the installed menu is older than 1.6.0. It never fails the report.
 
+On every platform a `backup` check reports the settings backup. It is always `ok` or `warn`: `ok` when settings were backed up (`settings backed up 3 hours ago`), when no backup has run yet, or when logged out (`settings backup is off on this machine`, hint `run \`tainer login\` to turn it on`); `warn` when the last attempt failed or the backup is paused after the account's backup key changed (hint `log in again to resume backups`).
+
 ### `config`
 
 The parsed manifest, with the same key names as `tainer.yaml`, under `project` (so the manifest's own `project` section is `project.project`):
@@ -473,7 +478,7 @@ For tools running in a pod (the control webapp), CyberStack exposes the CLI over
 | `POST /v1/cli/{cmd}` | Body `{"args":["..."]}`. Runs `tainer {cmd} --json <args>` (argv exec, no shell) and relays stdout. `logs`, `exec` and `watch` stream as `application/x-ndjson`; the rest return `application/json`. |
 | `GET /v1/watch` | The event stream (section 3), same lines as `tainer watch --json`. |
 
-`{cmd}` must be one of: `status`, `list`, `init`, `start`, `stop`, `restart`, `destroy`, `db`, `update`, `network`, `doctor`, `logs`, `exec`, `config`, `api`, `watch`, `login`, `signup`, `password-reset`, `logout`, `whoami`. The request body may also carry an optional `"stdin"` string, which the gateway writes to the CLI's standard input; it is permitted only for `login` and `signup` (which read their credentials there) and refused for every other command. Anything else (`ssh`, `menu`, ...) is refused. The gateway adds `--json` itself and drops any `--json` or `--json=...` in your args that comes before a bare `--`.
+`{cmd}` must be one of: `status`, `list`, `init`, `start`, `stop`, `restart`, `destroy`, `db`, `update`, `network`, `doctor`, `logs`, `exec`, `config`, `api`, `watch`, `login`, `signup`, `password-reset`, `logout`, `whoami`, `backup`. The request body may also carry an optional `"stdin"` string, which the gateway writes to the CLI's standard input; it is permitted only for `login` and `signup` (which read their credentials there) and refused for every other command. Anything else (`ssh`, `menu`, ...) is refused. The gateway adds `--json` itself and drops any `--json` or `--json=...` in your args that comes before a bare `--`.
 
 ### Authentication
 
@@ -600,3 +605,27 @@ The access token is refreshed first when it has less than 60 seconds left. If th
   "loggedOut": true
 }
 ```
+
+### `backup`
+
+`tainer backup now | status | restore [--overwrite]` manages the encrypted settings backup that `tainer login` turns on. Any other subcommand or argument is `invalid-arguments`.
+
+`backup now --json` backs up immediately and, unlike the quiet background backup, fails loudly (`backup-off`, `backup-failed`):
+
+```json
+{"v": 1, "backedUp": true, "generation": 4, "lastSuccess": "2026-12-05T10:00:00Z"}
+```
+
+`backup status --json` always exits 0. `enabled` is false (and nothing else is present) when this machine is logged out or has no backup key. Otherwise `lastAttempt`, `lastSuccess`, `generation`, `error` and `keyMismatch` appear when set, and `machines` lists the account's backups, this computer first, when the service could be reached. `createdAt` is absent when unknown.
+
+```json
+{"v": 1, "enabled": true, "lastAttempt": "2026-12-05T10:00:00Z", "lastSuccess": "2026-12-05T10:00:00Z", "generation": 3, "machines": [{"label": "My Mac", "generation": 3, "stale": false, "createdAt": "2026-12-01T10:00:00.000Z", "thisMachine": true}]}
+```
+
+`backup restore --json` restores this computer's backup and recreates the folders of registered projects that no longer exist. A machine that already has projects is refused unless `--overwrite` is given (`restore-failed`).
+
+```json
+{"v": 1, "restored": true, "projects": 2, "rematerialized": 2, "gitRemotes": 1, "skipped": []}
+```
+
+`login` in a terminal offers this restore (default no) when it finds a fresh install with a backup for the computer. `login --json` never prompts. While such a backup exists and has not been restored, login does not upload, so the stored backup is not replaced.

@@ -117,6 +117,7 @@ func runLogin(args []string, stdin io.Reader, out io.Writer, dir string, c *acco
 		return accountFailTo(out, asJSON, "invalid-arguments", "usage: tainer login")
 	}
 
+	rd := bufio.NewReader(stdin)
 	var in loginInput
 	if asJSON {
 		dec := json.NewDecoder(io.LimitReader(stdin, 1<<16))
@@ -125,7 +126,7 @@ func runLogin(args []string, stdin io.Reader, out io.Writer, dir string, c *acco
 		}
 	} else {
 		var err error
-		if in, err = promptLogin(stdin); err != nil {
+		if in, err = promptLogin(rd, stdin); err != nil {
 			return accountFailTo(out, false, "invalid-arguments", err.Error())
 		}
 	}
@@ -161,13 +162,19 @@ func runLogin(args []string, stdin io.Reader, out io.Writer, dir string, c *acco
 	if err := accounts.Save(dir, sess); err != nil {
 		return accountFailTo(out, asJSON, "command-failed", "could not save the session: "+err.Error())
 	}
+	// While an offerable backup exists for this machine, nothing is pushed:
+	// a fresh tree would replace it. A quiet Offer error means no offer.
+	var offer *accounts.BackupInfo
 	if err := establishBackupKey(dir, in.Password, sess, c); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-	} else {
+	} else if offer, _ = backup.Offer(config.BaseDir(), dir, c); offer == nil {
 		defer func() { _ = backup.TryPush(config.BaseDir(), dir, c) }()
 	}
 	if !asJSON {
 		fmt.Fprintf(out, "Logged in as %s\n", user.Email)
+		if offer != nil {
+			offerRestore(rd, out, dir, c, offer)
+		}
 		return 0
 	}
 	return writeAccountDoc(out, struct {
@@ -177,11 +184,31 @@ func runLogin(args []string, stdin io.Reader, out io.Writer, dir string, c *acco
 	}{true, user.ID, user.Email})
 }
 
+// offerRestore asks whether to restore the settings backed up for this
+// computer and, on a yes, restores them. The default answer is no. A restore
+// failure is reported but never fails the login.
+func offerRestore(rd *bufio.Reader, out io.Writer, dir string, c *accounts.Client, offer *accounts.BackupInfo) {
+	fmt.Fprintf(out, "Settings for this computer were backed up on %s (generation %d).\n", offer.CreatedAt.Local().Format("2 Jan 2006"), offer.Generation)
+	fmt.Fprint(out, "Restore them now? [y/N] ")
+	line, _ := rd.ReadString('\n')
+	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+		fmt.Fprintln(out, "Skipped. Run `tainer backup restore` to restore them later.")
+		return
+	}
+	sum, err := backup.Restore(config.BaseDir(), dir, c, false)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "tainer: restore failed:", err)
+		fmt.Fprintln(out, "Run `tainer backup restore` to try again.")
+		return
+	}
+	printRestoreSummary(out, sum)
+	_ = backup.TryPush(config.BaseDir(), dir, c)
+}
+
 // promptLogin asks for the email and password on the terminal. The password is
 // read without echo when stdin is a terminal; piped input is read line by line.
-func promptLogin(stdin io.Reader) (loginInput, error) {
+func promptLogin(rd *bufio.Reader, stdin io.Reader) (loginInput, error) {
 	var in loginInput
-	rd := bufio.NewReader(stdin)
 	fmt.Fprint(os.Stderr, "Email: ")
 	line, err := rd.ReadString('\n')
 	if err != nil && line == "" {

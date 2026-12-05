@@ -127,6 +127,8 @@ func main() {
 		cmdLogout(os.Args[2:])
 	case "whoami":
 		cmdWhoami(os.Args[2:])
+	case "backup":
+		cmdBackup(os.Args[2:])
 	case "network":
 		cmdNetwork(os.Args[2:])
 	default:
@@ -169,6 +171,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  network mode show|set <perf|compat>    inspect / switch network mode")
 	fmt.Fprintln(os.Stderr, "  login | logout | whoami                sign in to your tainer account")
 	fmt.Fprintln(os.Stderr, "  signup [email] | password-reset <email>  create an account, or reset its password")
+	fmt.Fprintln(os.Stderr, "  backup now|status|restore [--overwrite]  back up or restore your settings")
 	fmt.Fprintln(os.Stderr, "  welcome                                show the quickstart screen")
 	fmt.Fprintln(os.Stderr, "  version                                print version")
 }
@@ -845,7 +848,10 @@ func cmdDoctor(args []string) {
 	flags, rest := tui.ParseOutputFlags(args)
 	mode := resolveMode(flags, false)
 
-	opts := doctor.Options{RegisteredPods: visibleProjectNames()}
+	opts := doctor.Options{RegisteredPods: visibleProjectNames(), BaseDir: config.BaseDir()}
+	if dir, err := accountsDir(); err == nil {
+		opts.AccountsDir = dir
+	}
 	for _, a := range rest {
 		switch a {
 		case "--fix", "-f":

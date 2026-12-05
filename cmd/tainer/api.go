@@ -39,6 +39,7 @@ var apiCommands = []apiCommand{
 	{"password-reset", true, false},
 	{"logout", true, false},
 	{"whoami", true, false},
+	{"backup", true, false},
 }
 
 // cmdAPI implements `tainer api --json`: the machine-readable command index.
