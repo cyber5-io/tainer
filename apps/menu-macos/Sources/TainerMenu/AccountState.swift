@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// What the menu knows about the tainer account. `unknown` is deliberately separate from
 /// `signedOut`: an ambiguous answer must neither show the signed-out row nor hide the welcome.
@@ -46,4 +47,30 @@ final class AccountRefresher {
 private actor WhoamiLineCollector {
     private(set) var lines: [String] = []
     func add(_ line: String) { lines.append(line) }
+}
+
+/// Holds the last definite login state. An ambiguous answer changes nothing, and a refresh runs
+/// off to the side so a slow `whoami` can never hold up the caller.
+@MainActor
+@Observable
+final class LoginTracker {
+    private(set) var state: LoginState = .unknown
+    private let refresher: AccountRefresher
+    private var inFlight: Task<Void, Never>?
+
+    init(refresher: AccountRefresher = AccountRefresher()) { self.refresher = refresher }
+
+    func refresh() async {
+        let fetched = await refresher.fetch()
+        if fetched != .unknown { state = fetched }
+    }
+
+    /// Returns at once; a refresh already running is not doubled up.
+    func refreshInBackground() {
+        guard inFlight == nil else { return }
+        inFlight = Task { [weak self] in
+            await self?.refresh()
+            self?.inFlight = nil
+        }
+    }
 }

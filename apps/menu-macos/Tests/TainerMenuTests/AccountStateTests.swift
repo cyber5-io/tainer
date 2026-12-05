@@ -45,4 +45,25 @@ final class AccountStateTests: XCTestCase {
         let noneState = await none.fetch()
         XCTAssertEqual(noneState, .unknown)
     }
+
+    @MainActor
+    func testAmbiguousAnswerKeepsKnownState() async {
+        let runner = FakeRunner([
+            .stream(lines: [#"{"v":1,"loggedIn":false}"#], status: 0),
+            .stream(lines: ["garbage"], status: 1),
+        ])
+        let tracker = LoginTracker(refresher: AccountRefresher(runner: runner, locate: { "/bin/tainer" }))
+        await tracker.refresh()
+        XCTAssertEqual(tracker.state, .signedOut)
+        await tracker.refresh()
+        XCTAssertEqual(tracker.state, .signedOut)
+    }
+
+    @MainActor
+    func testHungWhoamiDoesNotBlockCaller() {
+        let tracker = LoginTracker(refresher: AccountRefresher(runner: FakeRunner([.blockUntilCancelled]), locate: { "/bin/tainer" }))
+        tracker.refreshInBackground()
+        tracker.refreshInBackground()
+        XCTAssertEqual(tracker.state, .unknown)
+    }
 }
