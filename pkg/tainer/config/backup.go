@@ -34,6 +34,12 @@ var configFiles = []string{
 	".git/config",
 }
 
+// ProjectConfigFiles returns the project-relative paths that are backed up
+// for every project.
+func ProjectConfigFiles() []string {
+	return append([]string(nil), configFiles...)
+}
+
 // Backup copies project config files from projectDir into the backup location
 // for the given project name. It overwrites any previous backup.
 func Backup(projectName, projectDir string) error {
