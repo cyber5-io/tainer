@@ -23,7 +23,8 @@ struct TainerMenuApp: App {
             MenuContent(state: model.state, updates: model.updates, bulk: model.bulk, onAction: { model.onAction($0, $1) }, onQuit: model.quit,
                         onOpen: model.onMenuOpen, onUpdateTainer: model.updateTainer, onUpdateMenu: model.updateMenu,
                         onUpdateAllPods: model.updateAllPods, onOpenProject: model.openExistingProject,
-                        onCheckForUpdates: model.checkForUpdates)
+                        onCheckForUpdates: model.checkForUpdates,
+                        loginState: model.loginState, onShowWelcome: model.showWelcome)
         } label: {
             BarIcon(health: model.state.engine, pulseHigh: model.pulse.high, hasUpdates: model.updates.hasUpdates)
         }

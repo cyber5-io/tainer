@@ -210,6 +210,7 @@ enum CountSegments {
 enum MenuLinks {
     static let dashboard = URL(string: "https://my.tainer.me")!
     static let newPod = URL(string: "https://my.tainer.me/new")!
+    static let signIn = URL(string: "https://my.tainer.me/login")!
     static let cyber5 = URL(string: "https://cyber5.io/go/tainerapp")!
     static let tainer = URL(string: "https://tainer.dev/go/tainerapp")!
 
@@ -294,4 +295,32 @@ struct BulkRowModel: Equatable {
     var enabled: Bool { !isRunning && outcome == nil }
     /// Secondary colour while running or showing the outcome.
     var muted: Bool { isRunning || outcome != nil }
+}
+
+/// The rows directly above the footer divider: the signed-out funnel row (only when the login is
+/// known to be signed out), the welcome re-show entry, then Quit.
+enum MenuTailRows {
+    enum Row: Equatable {
+        case signIn, welcome, quit
+
+        var title: String {
+            switch self {
+            case .signIn: "Sign in to open your dashboard (free)"
+            case .welcome: "Show Tainer Welcome Screen"
+            case .quit: "Quit Tainer Menu"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .signIn: "person.crop.circle"
+            case .welcome: "hand.wave"
+            case .quit: "power"
+            }
+        }
+    }
+
+    static func rows(for login: LoginState) -> [Row] {
+        (login == .signedOut ? [.signIn] : []) + [.welcome, .quit]
+    }
 }

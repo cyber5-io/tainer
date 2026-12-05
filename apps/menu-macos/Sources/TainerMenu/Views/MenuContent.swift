@@ -12,6 +12,8 @@ struct MenuContent: View {
     var onUpdateAllPods: () -> Void = {}
     var onOpenProject: () -> Void = {}
     var onCheckForUpdates: () -> Void = {}
+    var loginState: LoginState = .unknown
+    var onShowWelcome: () -> Void = {}
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openURL) private var openURL
 
@@ -52,7 +54,18 @@ struct MenuContent: View {
                 onAction(.doctor, nil)
             }
             .disabled(!doctor.enabled)
-            MenuItem(symbol: "power", title: "Quit Tainer Menu", color: palette.secondaryText, palette: palette, action: onQuit)
+            ForEach(MenuTailRows.rows(for: loginState), id: \.title) { row in
+                switch row {
+                case .signIn:
+                    MenuItem(symbol: row.symbol, title: row.title, color: palette.link, weight: .semibold, palette: palette) {
+                        openURL(MenuLinks.signIn)
+                    }
+                case .welcome:
+                    MenuItem(symbol: row.symbol, title: row.title, color: palette.secondaryText, palette: palette, action: onShowWelcome)
+                case .quit:
+                    MenuItem(symbol: row.symbol, title: row.title, color: palette.secondaryText, palette: palette, action: onQuit)
+                }
+            }
             divider(palette, vertical: 4)
             footer(palette)
         }
