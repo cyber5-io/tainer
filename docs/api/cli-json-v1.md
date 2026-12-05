@@ -386,7 +386,7 @@ The `fixed` array above appears because the example was run with `--fix`.
 
 On macOS a `login item` check reports whether Tainer Menu opens at login: `ok` when it does or when the menu app isn't installed, `warn` (with a hint naming the exact System Settings path, which macOS 15 renamed to Login Items & Extensions) when it waits for approval, isn't registered, can't be found, or the installed menu is older than 1.6.0. It never fails the report.
 
-On every platform a `backup` check reports the settings backup. It is always `ok` or `warn`: `ok` when settings were backed up (`settings backed up 3 hours ago`), when no backup has run yet, or when logged out (`settings backup is off on this machine`, hint `run \`tainer login\` to turn it on`); `warn` when the last attempt failed or the backup is paused after the account's backup key changed (hint `log in again to resume backups`).
+On every platform a `backup` check reports the settings backup. It is always `ok` or `warn`: `ok` when settings were backed up (`settings backed up 3 hours ago`), when no backup has run yet, or when backups are off because the machine is logged out or was logged in before settings backup existed and holds no backup key (`settings backup is off on this machine`, hint `run \`tainer login\` to turn it on`); `warn` when the last attempt failed, when the backup is paused after the account's backup key changed (hint `log in again to resume backups`), or when a backup of this computer hasn't been restored (`a backup of this computer from 1 Dec 2026 hasn't been restored`, hint `run \`tainer backup restore\` to bring it back, or \`tainer backup now\` to replace it`).
 
 ### `config`
 
@@ -539,6 +539,12 @@ Success never echoes tokens:
 }
 ```
 
+When the accounts service holds a backup of this computer that this install has neither restored nor replaced, the document also carries `restoreAvailable`, so an app can offer the restore later (`createdAt` is absent when unknown). Nothing is uploaded over that backup until it is restored (`tainer backup restore`) or deliberately replaced (`tainer backup now`):
+
+```json
+{"v": 1, "loggedIn": true, "userId": "u-1", "email": "leni@example.com", "restoreAvailable": {"createdAt": "2026-12-01T10:00:00.000Z", "generation": 3}}
+```
+
 Errors: `login-failed`, `email-unverified`, `too-many-attempts`, `id-unreachable`, and `invalid-arguments` (stdin is not one object, or the email or password is missing). Without `--json`, `login` prompts for the email and the password (typed without echo).
 
 ### `signup`
@@ -610,13 +616,13 @@ The access token is refreshed first when it has less than 60 seconds left. If th
 
 `tainer backup now | status | restore [--overwrite]` manages the encrypted settings backup that `tainer login` turns on. Any other subcommand or argument is `invalid-arguments`.
 
-`backup now --json` backs up immediately and, unlike the quiet background backup, fails loudly (`backup-off`, `backup-failed`):
+`backup now --json` backs up immediately, even when nothing changed, and, unlike the quiet background backup, fails loudly (`backup-off`, `backup-failed`). It also replaces a stored backup of this computer that was never restored: running it is the explicit consent the background backup waits for.
 
 ```json
 {"v": 1, "backedUp": true, "generation": 4, "lastSuccess": "2026-12-05T10:00:00Z"}
 ```
 
-`backup status --json` always exits 0. `enabled` is false (and nothing else is present) when this machine is logged out or has no backup key. Otherwise `lastAttempt`, `lastSuccess`, `generation`, `error` and `keyMismatch` appear when set, and `machines` lists the account's backups, this computer first, when the service could be reached. `createdAt` is absent when unknown.
+`backup status --json` always exits 0. `enabled` is false (and nothing else is present) when this machine is logged out or has no backup key. Otherwise `lastAttempt`, `lastSuccess`, `generation`, `error`, `keyMismatch` and `restoreAvailable` (as in `login`) appear when set, and `machines` lists the account's backups, this computer first, when the service could be reached. `createdAt` is absent when unknown.
 
 ```json
 {"v": 1, "enabled": true, "lastAttempt": "2026-12-05T10:00:00Z", "lastSuccess": "2026-12-05T10:00:00Z", "generation": 3, "machines": [{"label": "My Mac", "generation": 3, "stale": false, "createdAt": "2026-12-01T10:00:00.000Z", "thisMachine": true}]}
@@ -630,4 +636,6 @@ The access token is refreshed first when it has less than 60 seconds left. If th
 
 `backup` is CLI-only for now: the gateway does not run it, so it is not in the `{cmd}` list in section 8 even though `tainer api --json` lists it as accepting `--json`.
 
-Interactive `login` offers this restore (default no) when it finds a fresh install with a backup for the computer; a closed stdin counts as No. The offer is skipped with `--json`, which never prompts. While such a backup exists and has not been restored, login does not upload, so the stored backup is not replaced.
+Interactive `login` offers this restore (default no) when it finds a fresh install with a backup for the computer; a closed stdin counts as No. If the computer's only backup predates a password reset, login says it can't be opened instead. The offer is skipped with `--json`, which never prompts and reports `restoreAvailable` instead.
+
+The protection does not depend on the offer. Until this install has made or restored a backup under the account's current backup key, every background backup (after `login`, `init`, `destroy`, `config set`, `network mode set`) first asks the service whether it already holds a backup of this computer. If it does, the backup is skipped and recorded as pending, which `login`, `backup status` and `doctor` report, until `backup restore` brings it back or `backup now` replaces it. If the service can't be asked, nothing is uploaded and the failure is recorded.
