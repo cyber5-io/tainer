@@ -1170,6 +1170,7 @@ func runInitStyled(opts initcmd.Options) {
 	}
 
 	reportInitScaffolded(res.ProjectName)
+	backupInitConfig(res)
 	tui.Bookend(res.ProjectName, "init")
 	muted := lipgloss.NewStyle().Foreground(tui.Colors().Muted)
 	for _, s := range res.Steps {
@@ -1216,6 +1217,7 @@ func runInitPlain(opts initcmd.Options) {
 		must(err)
 	}
 	reportInitScaffolded(res.ProjectName)
+	backupInitConfig(res)
 	for _, s := range res.Steps {
 		switch s.Kind {
 		case initcmd.KindRegistry:
@@ -1246,7 +1248,14 @@ func runInitJSON(opts initcmd.Options) {
 		must(withCode("init-failed", err))
 	}
 	reportInitScaffolded(res.ProjectName)
+	backupInitConfig(res)
 	emitInitJSON(res.ProjectName, res.ManifestPath, res.Steps)
+}
+
+// backupInitConfig keeps the local copy of the new project's config files
+// (backups/<name>/) current. Best effort: a failure here must not fail init.
+func backupInitConfig(res *initcmd.RunResult) {
+	_ = config.Backup(res.ProjectName, filepath.Dir(res.ManifestPath))
 }
 
 func reportInitScaffolded(project string) {

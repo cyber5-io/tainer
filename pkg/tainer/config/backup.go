@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -41,30 +42,47 @@ func ProjectConfigFiles() []string {
 }
 
 // Backup copies project config files from projectDir into the backup location
-// for the given project name. It overwrites any previous backup.
+// for the given project name under BaseDir(). See BackupTo.
 func Backup(projectName, projectDir string) error {
-	backupDir := BackupProjectDir(projectName)
-	if err := os.MkdirAll(backupDir, 0755); err != nil {
+	return BackupTo(BaseDir(), projectName, projectDir)
+}
+
+// BackupTo copies project config files from projectDir into
+// baseDir/backups/<projectName>, overwriting any previous copy. Files that are
+// already identical are left alone, and metadata.json is only rewritten when
+// something changed, so repeated calls leave the tree byte-for-byte stable.
+// Copies are written 0600 in 0700 directories: .env and authorized keys are
+// secrets.
+func BackupTo(baseDir, projectName, projectDir string) error {
+	backupDir := filepath.Join(baseDir, "backups", projectName)
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		return fmt.Errorf("creating backup directory: %w", err)
 	}
+	_ = os.Chmod(backupDir, 0o700)
 
 	// tainer.yaml is required
-	yamlSrc := filepath.Join(projectDir, "tainer.yaml")
-	if err := copyFile(yamlSrc, filepath.Join(backupDir, "tainer.yaml")); err != nil {
+	changed, err := syncFile(filepath.Join(projectDir, "tainer.yaml"), filepath.Join(backupDir, "tainer.yaml"))
+	if err != nil {
 		return fmt.Errorf("backing up tainer.yaml: %w", err)
 	}
 
 	// Back up optional config files
 	for _, name := range configFiles[1:] {
-		src := filepath.Join(projectDir, name)
-		if _, err := os.Stat(src); err == nil {
-			if err := copyFile(src, filepath.Join(backupDir, name)); err != nil {
-				return fmt.Errorf("backing up %s: %w", name, err)
-			}
+		src := filepath.Join(projectDir, filepath.FromSlash(name))
+		if _, err := os.Stat(src); err != nil {
+			continue
 		}
+		c, err := syncFile(src, filepath.Join(backupDir, filepath.FromSlash(name)))
+		if err != nil {
+			return fmt.Errorf("backing up %s: %w", name, err)
+		}
+		changed = changed || c
 	}
 
-	// Write metadata
+	metaPath := filepath.Join(backupDir, "metadata.json")
+	if prev, err := readMetadata(metaPath); !changed && err == nil && prev.Project == projectName && prev.Path == projectDir {
+		return nil
+	}
 	meta := BackupMetadata{
 		Project:  projectName,
 		Path:     projectDir,
@@ -74,11 +92,43 @@ func Backup(projectName, projectDir string) error {
 	if err != nil {
 		return fmt.Errorf("marshalling metadata: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(backupDir, "metadata.json"), metaData, 0644); err != nil {
+	if err := os.WriteFile(metaPath, metaData, 0o600); err != nil {
 		return fmt.Errorf("writing metadata: %w", err)
 	}
-
 	return nil
+}
+
+func readMetadata(path string) (*BackupMetadata, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var meta BackupMetadata
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return nil, err
+	}
+	return &meta, nil
+}
+
+// syncFile copies src to dst (0600) unless dst already holds the same bytes
+// with mode 0600. It reports whether dst was written.
+func syncFile(src, dst string) (bool, error) {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return false, err
+	}
+	if cur, err := os.ReadFile(dst); err == nil && bytes.Equal(cur, data) {
+		if fi, err := os.Stat(dst); err == nil && fi.Mode().Perm() == 0o600 {
+			return false, nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		return false, err
+	}
+	return true, os.Chmod(dst, 0o600)
 }
 
 // Restore copies all backed-up config files back into projectDir.
@@ -158,16 +208,7 @@ func BackupExists(projectName string) bool {
 
 // LoadBackupMetadata reads the metadata for a project backup.
 func LoadBackupMetadata(projectName string) (*BackupMetadata, error) {
-	metaPath := filepath.Join(BackupProjectDir(projectName), "metadata.json")
-	data, err := os.ReadFile(metaPath)
-	if err != nil {
-		return nil, err
-	}
-	var meta BackupMetadata
-	if err := json.Unmarshal(data, &meta); err != nil {
-		return nil, err
-	}
-	return &meta, nil
+	return readMetadata(filepath.Join(BackupProjectDir(projectName), "metadata.json"))
 }
 
 // FindBackupForPath returns the project name if any backup's metadata.path matches
@@ -194,12 +235,12 @@ func FindBackupForPath(dir string) (string, bool) {
 }
 
 func copyFile(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dst, data, 0644)
+	return os.WriteFile(dst, data, 0o600)
 }
