@@ -14,6 +14,8 @@ final class AppModel {
     private let lister: ListRefresher
     private let login = LoginTracker()
     private var listLoop: Task<Void, Never>?
+    private let welcomePresenter = WelcomeWindowPresenter()
+    private var welcome: WelcomeController?
 
     /// Last definite login state; `unknown` until the first `whoami` gives one.
     var loginState: LoginState { login.state }
@@ -21,6 +23,9 @@ final class AppModel {
     func refreshList() async { await lister.refresh() }
 
     func refreshLoginState() async { await login.refresh() }
+
+    /// Grey-row entry point (no flag write, no stack start).
+    func showWelcome() { welcome?.showWelcome(autostart: false) }
 
     /// Menu open: the project list and the login state refresh side by side.
     func onMenuOpen() async {
@@ -137,10 +142,24 @@ final class AppModel {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
+        let login = self.login
+        let welcome = WelcomeController(
+            login: { login.state },
+            kickStack: { Task { await actions.startStack() } },
+            isReady: { DashboardGate.enabled(state.engine) },
+            presenter: welcomePresenter,
+            afterOpen: { login.refreshInBackground() })
+        welcomePresenter.controller = welcome
+        self.welcome = welcome
+        Task {
+            await login.refresh()
+            welcome.onLaunch()
+        }
         if let cli = CLILocator.find() {
             watch = WatchClient(executable: cli) { update in
                 state.apply(update)
                 pulse.sync(state.engine)
+                self.welcome?.readinessChanged()
             }
             watch?.start()
         } else {

@@ -237,6 +237,13 @@ final class ActionRunner {
         _ = try? await runner.run(executable: cli, arguments: ["update", "resume"]) { _ in }
     }
 
+    /// Any engine command boots the daemon and ensures the control pod; `status --json` is the
+    /// lightest. Output and failures are ignored: the watch stream reports the stack coming up.
+    func startStack() async {
+        guard let cli = locate() else { return }
+        _ = try? await runner.run(executable: cli, arguments: ["status", "--json"]) { _ in }
+    }
+
     private func command(_ action: PodAction) -> String {
         switch action {
         case .start: "start"
