@@ -153,7 +153,15 @@ func TryPush(baseDir, accountsDir string, c *accounts.Client) error {
 		return record(fmt.Errorf("encrypt: %w", err))
 	}
 
-	sess, err = accounts.Ensure(accountsDir, c)
+	uc := *c
+	hc := http.Client{}
+	if c.HTTP != nil {
+		hc = *c.HTTP
+	}
+	hc.Timeout = uploadTimeout
+	uc.HTTP = &hc
+
+	sess, err = accounts.Ensure(accountsDir, &uc)
 	if err != nil {
 		return record(err)
 	}
@@ -162,13 +170,6 @@ func TryPush(baseDir, accountsDir string, c *accounts.Client) error {
 	}
 
 	label, _ := os.Hostname()
-	uc := *c
-	hc := http.Client{}
-	if c.HTTP != nil {
-		hc = *c.HTTP
-	}
-	hc.Timeout = uploadTimeout
-	uc.HTTP = &hc
 	gen, err := uc.UploadBackup(sess.AccessToken, machine, kc.KeyID, label, blob)
 	if err != nil {
 		return record(err)

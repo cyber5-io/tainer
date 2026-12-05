@@ -14,6 +14,8 @@ import (
 	"golang.org/x/term"
 
 	"github.com/cyber5-io/tainer/pkg/tainer/accounts"
+	"github.com/cyber5-io/tainer/pkg/tainer/backup"
+	"github.com/cyber5-io/tainer/pkg/tainer/config"
 	"github.com/cyber5-io/tainer/pkg/tainer/tui"
 )
 
@@ -162,7 +164,7 @@ func runLogin(args []string, stdin io.Reader, out io.Writer, dir string, c *acco
 	if err := establishBackupKey(dir, in.Password, sess, c); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	} else {
-		defer pushBackup()
+		defer func() { _ = backup.TryPush(config.BaseDir(), dir, c) }()
 	}
 	if !asJSON {
 		fmt.Fprintf(out, "Logged in as %s\n", user.Email)
