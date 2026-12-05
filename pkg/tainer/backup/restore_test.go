@@ -21,18 +21,25 @@ type restoreEnv struct {
 	projDir    string // parent for restored project folders
 	machine    string
 	stale      bool
+	keyID      string // key id the fake server reports for downloads
+	registry   string // projects.json packed into the backup; "" for the default
 }
 
 // newRestoreEnv builds a source tree with project foo (folder removed again),
 // packs and encrypts it, and serves it from a fake accounts server. base is
 // a fresh tree holding only the control pod.
-func newRestoreEnv(t *testing.T, withGit bool) *restoreEnv {
+func newRestoreEnv(t *testing.T, withGit bool, opts ...func(*restoreEnv)) *restoreEnv {
 	t.Helper()
 	machine, err := MachineHash()
 	if err != nil {
 		t.Skip("machine identity unavailable on this platform")
 	}
-	e := &restoreEnv{machine: machine, projDir: t.TempDir(), base: t.TempDir(), acct: t.TempDir()}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	e := &restoreEnv{machine: machine, projDir: filepath.Join(home, "dev"), base: t.TempDir(), acct: t.TempDir(), keyID: testKeyID}
+	for _, o := range opts {
+		o(e)
+	}
 	src := t.TempDir()
 	fooDir := filepath.Join(e.projDir, "foo")
 	write := func(p, s string) {
@@ -44,7 +51,11 @@ func newRestoreEnv(t *testing.T, withGit bool) *restoreEnv {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(src, "projects.json"), `{"projects":{"control":{"path":"`+filepath.Join(e.base, "control")+`"},"foo":{"path":"`+fooDir+`"}}}`)
+	reg := e.registry
+	if reg == "" {
+		reg = `{"projects":{"control":{"path":"` + filepath.Join(e.base, "control") + `"},"foo":{"path":"` + fooDir + `"}}}`
+	}
+	write(filepath.Join(src, "projects.json"), reg)
 	write(filepath.Join(src, "backups/foo/tainer.yaml"), "name: foo\n")
 	write(filepath.Join(src, "backups/foo/.env"), "A=1\n")
 	if withGit {
@@ -66,7 +77,7 @@ func newRestoreEnv(t *testing.T, withGit bool) *restoreEnv {
 		case r.URL.Path == "/v1/backups":
 			_, _ = w.Write([]byte(`{"backups":[{"machine":"` + machine + `","label":"Mac","generation":2,"stale":` + map[bool]string{true: "true", false: "false"}[e.stale] + `}]}`))
 		case r.URL.Path == "/v1/backups/"+machine:
-			w.Header().Set("x-key-id", testKeyID)
+			w.Header().Set("x-key-id", e.keyID)
 			w.Header().Set("x-stale", map[bool]string{true: "true", false: "false"}[e.stale])
 			_, _ = w.Write(blob)
 		default:
@@ -186,5 +197,121 @@ func TestRestoreNeverTouchesExistingFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(foo, "tainer.yaml")); err == nil {
 		t.Fatal("tainer.yaml written into existing folder")
+	}
+}
+
+func TestRestoreKeyMismatchWritesNothing(t *testing.T) {
+	e := newRestoreEnv(t, false, func(e *restoreEnv) { e.keyID = "other" })
+	before, _ := os.ReadFile(filepath.Join(e.base, "projects.json"))
+	_, err := Restore(e.base, e.acct, e.c, false)
+	if err == nil || !strings.Contains(err.Error(), "different backup key") {
+		t.Fatalf("err = %v", err)
+	}
+	after, _ := os.ReadFile(filepath.Join(e.base, "projects.json"))
+	if string(before) != string(after) {
+		t.Fatal("projects.json changed")
+	}
+	if _, err := os.Stat(filepath.Join(e.base, "backups")); err == nil {
+		t.Fatal("backups written")
+	}
+}
+
+func TestRestoreStaleBackupErrors(t *testing.T) {
+	e := newRestoreEnv(t, false, func(e *restoreEnv) { e.stale = true })
+	if _, err := Restore(e.base, e.acct, e.c, false); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestRestoreKeepsLocalControlEntry(t *testing.T) {
+	e := newRestoreEnv(t, false, func(e *restoreEnv) {
+		e.registry = `{"projects":{"control":{"path":"/elsewhere/control"},"foo":{"path":"` + filepath.Join(e.projDir, "foo") + `"}}}`
+	})
+	sum, err := Restore(e.base, e.acct, e.c, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Projects != 1 || sum.Rematerialized != 1 || len(sum.Skipped) != 0 {
+		t.Fatalf("summary %#v", sum)
+	}
+	projects, err := readRegistry(e.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := projects["control"]; !ok || c.Path != filepath.Join(e.base, "control") {
+		t.Fatalf("control entry %#v", projects["control"])
+	}
+	if _, ok := projects["foo"]; !ok {
+		t.Fatal("foo missing")
+	}
+}
+
+func TestRestoreSkipsUnsafeProjects(t *testing.T) {
+	cwd, _ := os.Getwd()
+	e := newRestoreEnv(t, false, func(e *restoreEnv) {
+		e.registry = `{"projects":{` +
+			`"../x":{"path":"` + filepath.Join(e.projDir, "x") + `"},` +
+			`"rel":{"path":"relpath-should-not-exist"},` +
+			`"unclean":{"path":"` + e.projDir + `/a/../b"},` +
+			`"dot":{"path":"` + filepath.Join(filepath.Dir(e.projDir), ".ssh", "x") + `"},` +
+			`"outside":{"path":"` + filepath.Join(e.base, "outside") + `"}}}`
+	})
+	for _, n := range []string{"../x", "rel", "unclean", "dot", "outside"} {
+		if err := os.MkdirAll(filepath.Join(e.base, "backups", n), 0o755); err == nil {
+			_ = os.WriteFile(filepath.Join(e.base, "backups", n, "tainer.yaml"), []byte("x"), 0o600)
+		}
+	}
+	sum, err := Restore(e.base, e.acct, e.c, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Rematerialized != 0 || len(sum.Skipped) != 5 {
+		t.Fatalf("summary %#v", sum)
+	}
+	for _, p := range []string{
+		filepath.Join(cwd, "relpath-should-not-exist"),
+		filepath.Join(e.projDir, "x"),
+		filepath.Join(e.projDir, "b"),
+		filepath.Join(filepath.Dir(e.projDir), ".ssh"),
+		filepath.Join(e.base, "outside"),
+	} {
+		if _, err := os.Lstat(p); err == nil {
+			t.Fatalf("%s was created", p)
+		}
+	}
+}
+
+func TestRestoreWithoutGitStillRestoresFiles(t *testing.T) {
+	e := newRestoreEnv(t, true)
+	bin := t.TempDir()
+	if ioreg, err := exec.LookPath("ioreg"); err == nil {
+		if err := os.Symlink(ioreg, filepath.Join(bin, "ioreg")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	sum, err := Restore(e.base, e.acct, e.c, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Rematerialized != 1 || sum.GitRemotes != 0 || len(sum.Skipped) != 1 || !strings.Contains(sum.Skipped[0], "git") {
+		t.Fatalf("summary %#v", sum)
+	}
+	if _, err := os.Stat(filepath.Join(e.projDir, "foo", "tainer.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.projDir, "foo", ".git")); err == nil {
+		t.Fatal(".git created without git")
+	}
+}
+
+func TestRestoreEnvFileMode(t *testing.T) {
+	e := newRestoreEnv(t, false)
+	if _, err := Restore(e.base, e.acct, e.c, false); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(e.projDir, "foo", ".env"))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("%v %v", fi, err)
 	}
 }

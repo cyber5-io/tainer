@@ -150,10 +150,102 @@ func Restore(baseDir, accountsDir string, c *accounts.Client, overwrite bool) (*
 	if err != nil {
 		return nil, fmt.Errorf("decrypt backup: %w", err)
 	}
+	local := localControlEntry(baseDir)
 	if _, err := Unpack(packed, baseDir); err != nil {
 		return nil, fmt.Errorf("unpack backup: %w", err)
 	}
+	if err := pinControlEntry(baseDir, local); err != nil {
+		return nil, fmt.Errorf("keep this machine's control pod entry: %w", err)
+	}
 	return rematerialize(baseDir)
+}
+
+// localControlEntry returns this machine's raw control pod registry entry,
+// or nil when there is none.
+func localControlEntry(baseDir string) json.RawMessage {
+	data, err := os.ReadFile(filepath.Join(baseDir, "projects.json"))
+	if err != nil {
+		return nil
+	}
+	var r struct {
+		Projects map[string]json.RawMessage `json:"projects"`
+	}
+	if json.Unmarshal(data, &r) != nil {
+		return nil
+	}
+	raw, ok := r.Projects[controlPodName]
+	if !ok {
+		return nil
+	}
+	var e registryEntry
+	if json.Unmarshal(raw, &e) != nil || !isControlEntry(baseDir, controlPodName, e) {
+		return nil
+	}
+	return raw
+}
+
+// pinControlEntry rewrites the freshly unpacked projects.json so the control
+// pod's entry is this machine's own: the backup's one is dropped (unless it
+// already points at this machine's control dir) and local, if any, put back.
+func pinControlEntry(baseDir string, local json.RawMessage) error {
+	path := filepath.Join(baseDir, "projects.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return err
+	}
+	var projects map[string]json.RawMessage
+	if raw, ok := top["projects"]; ok {
+		if err := json.Unmarshal(raw, &projects); err != nil {
+			return err
+		}
+	}
+	if projects == nil {
+		projects = map[string]json.RawMessage{}
+	}
+	if theirs, ok := projects[controlPodName]; ok {
+		var e registryEntry
+		if json.Unmarshal(theirs, &e) != nil || !isControlEntry(baseDir, controlPodName, e) {
+			delete(projects, controlPodName)
+		}
+	}
+	if local != nil {
+		projects[controlPodName] = local
+	}
+	if top["projects"], err = json.Marshal(projects); err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(top, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, out)
+}
+
+// confinedProjectPath reports why p may not be a restore target, or "" when
+// it is a clean path inside the home directory and outside its dot folders.
+func confinedProjectPath(p string) string {
+	if !filepath.IsAbs(p) {
+		return "no absolute folder path recorded"
+	}
+	if filepath.Clean(p) != p {
+		return "folder path is not clean"
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return "home folder unknown"
+	}
+	rel, err := filepath.Rel(filepath.Clean(home), p)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "folder is outside the home folder"
+	}
+	if strings.HasPrefix(strings.SplitN(rel, string(filepath.Separator), 2)[0], ".") {
+		return "folder is inside a hidden home folder"
+	}
+	return ""
 }
 
 func rematerialize(baseDir string) (*RestoreSummary, error) {
@@ -173,8 +265,8 @@ func rematerialize(baseDir string) (*RestoreSummary, error) {
 			skip("unsafe project name")
 			continue
 		}
-		if !filepath.IsAbs(e.Path) {
-			skip("no absolute folder path recorded")
+		if why := confinedProjectPath(e.Path); why != "" {
+			skip(why)
 			continue
 		}
 		if _, err := os.Lstat(e.Path); err == nil {
@@ -243,6 +335,11 @@ func installGitConfig(dir string, cfg []byte) error {
 	var out bytes.Buffer
 	cmd := exec.Command(git, "init", "--quiet")
 	cmd.Dir = dir
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_DIR=") && !strings.HasPrefix(kv, "GIT_WORK_TREE=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("git init failed: %s", strings.TrimSpace(out.String()))
