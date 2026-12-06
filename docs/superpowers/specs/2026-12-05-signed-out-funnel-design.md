@@ -153,3 +153,22 @@ welcome screen's benefits line is true the day anyone sees it.
 - Signed-out row opens the login page (not signup — people who have an
   account outnumber people mid-funnel at that row; the login page's
   teaser and signup link cover the rest).
+
+## Revision — 2026-12-06 (Leni, after testing the built welcome window)
+
+The dashboard already requires the account login (its auth runs the real
+`tainer whoami`/`tainer login` on the host via the gateway), so a
+signed-out "Open Control Dashboard" click lands on the login page. That
+page is the funnel entrance; everything else was a second door to it.
+
+- **Removed**: the native welcome window (gate, controller, flag, window),
+  the blue signed-out menu row, the grey "Show Tainer Welcome Screen" row,
+  and the menu's login-state tracking. The menu shows no login state.
+- **Moved**: the welcome lives on the dashboard login page — it says that
+  tainer is running, what the dashboard is, and that an account is free.
+  Re-seeing it is just clicking Open Control Dashboard while signed out.
+- **Kept**: the CLI `tainer welcome` account line, the "free" signup copy
+  everywhere, the login-page teaser (now carrying the welcome copy), and
+  the hidden `tainer control ensure --start` flag (a sound primitive,
+  no longer called by the menu; the menu's watch stream still boots the
+  stack on launch).

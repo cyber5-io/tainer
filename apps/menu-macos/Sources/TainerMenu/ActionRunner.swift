@@ -237,13 +237,6 @@ final class ActionRunner {
         _ = try? await runner.run(executable: cli, arguments: ["update", "resume"]) { _ in }
     }
 
-    /// `control ensure --start` boots the daemon (which ensures the control pod). Plain `status` and
-    /// `list` never start it. Output and failures are ignored: the watch stream reports the stack coming up.
-    func startStack() async {
-        guard let cli = locate() else { return }
-        _ = try? await runner.run(executable: cli, arguments: ["control", "ensure", "--start"]) { _ in }
-    }
-
     private func command(_ action: PodAction) -> String {
         switch action {
         case .start: "start"

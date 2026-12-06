@@ -185,28 +185,3 @@ private func hasRedPixel(_ image: NSImage) -> Bool {
     #expect(!DashboardGate.enabled(state.engine))
 }
 
-// MARK: - Rows before Quit
-
-@Test func signInRowShowsOnlyWhenSignedOut() {
-    #expect(MenuTailRows.rows(for: .signedOut).contains(.signIn))
-    #expect(!MenuTailRows.rows(for: .signedIn(email: "a@b.c")).contains(.signIn))
-    #expect(!MenuTailRows.rows(for: .signedIn(email: nil)).contains(.signIn))
-    #expect(!MenuTailRows.rows(for: .unknown).contains(.signIn))
-}
-
-@Test func welcomeRowIsAlwaysPresent() {
-    for state in [LoginState.signedOut, .signedIn(email: "a@b.c"), .unknown] {
-        #expect(MenuTailRows.rows(for: state).contains(.welcome))
-    }
-}
-
-@Test func tailRowsOrderEndsSignInWelcomeQuit() {
-    #expect(MenuTailRows.rows(for: .signedOut) == [.signIn, .welcome, .quit])
-    #expect(MenuTailRows.rows(for: .unknown) == [.welcome, .quit])
-}
-
-@Test func tailRowCopyAndLinks() {
-    #expect(MenuTailRows.Row.signIn.title == "Sign in to open your dashboard (free)")
-    #expect(MenuTailRows.Row.welcome.title == "Show Tainer Welcome Screen")
-    #expect(MenuLinks.signIn.absoluteString == "https://my.tainer.me/login")
-}
