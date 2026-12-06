@@ -1,5 +1,12 @@
 # Signed-out Funnel Implementation Plan
 
+> **SUPERSEDED IN PART (2026-12-06):** after testing, the native welcome
+> window, both menu rows, and the menu's login-state tracking (Tasks 2–5)
+> were removed again in commit e2923a7c47 — the dashboard login page is the
+> funnel. See the spec's "Revision — 2026-12-06" section. The CLI welcome
+> line (Task 1) and the tainer-control copy/teaser (Task 6, now carrying
+> the welcome copy) shipped as planned.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A one-time welcome window in the menu app, a signed-out menu row, an account line in CLI `tainer welcome`, and dashboard signup/login-page copy — all gain-framed, nothing interrupting.
