@@ -155,6 +155,9 @@ final class AppModel {
 enum Confirm {
     static func ask(_ message: String, ok: String, cancel: String) -> Bool {
         let alert = NSAlert()
+        if let icon = AppIcon.image {
+            alert.icon = icon
+        }
         alert.messageText = message
         alert.addButton(withTitle: ok)
         alert.addButton(withTitle: cancel)
