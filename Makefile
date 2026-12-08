@@ -476,6 +476,13 @@ linux-dist:
 # Fails fast on missing notes, identities or control image before any build.
 # Optional RELEASE_DEST copies the finished folder there (for example a local
 # get.tainer.dev docroot checkout); otherwise it stays in dist/release.
+# Publish the built release to the channel repo (../tainer-get): latest.json,
+# versions.txt, build commit + vX.Y.Z tag, pkg as the release's asset. Deploy
+# is still deliberate: ../tainer-get/scripts/promote vX.Y.Z.
+.PHONY: publish-channel
+publish-channel:
+	scripts/publish-channel.sh $(VERSION)
+
 .PHONY: release
 release:
 	$(MAKE) require-sign-identity preflight-control-image
