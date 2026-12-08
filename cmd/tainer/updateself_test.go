@@ -657,3 +657,25 @@ func TestUpdateNoArgsStopsWhenTainerInstallCancelled(t *testing.T) {
 		t.Errorf("missing the cancelled line:\n%s", out)
 	}
 }
+
+func TestPodLineShowsControlVersions(t *testing.T) {
+	p := imagecheck.PodReport{
+		Name:  "control",
+		State: "running",
+		Parts: "dashboard, caddy",
+		Control: &imagecheck.ControlCheck{
+			Running: "1.0.5",
+			Stable:  "1.0.6",
+			State:   imagecheck.ControlUpdate,
+		},
+		UpdateAvailable: true,
+	}
+	if got, want := podLine(p), "control  dashboard, caddy  1.0.5 → 1.0.6  (restarts it)"; got != want {
+		t.Errorf("podLine = %q, want %q", got, want)
+	}
+	// A plain pod is compared by digest, so there are no versions to show.
+	q := imagecheck.PodReport{Name: "blog", State: "stopped", Parts: "WordPress · PHP 8.3", UpdateAvailable: true}
+	if got, want := podLine(q), "blog  WordPress · PHP 8.3"; got != want {
+		t.Errorf("podLine = %q, want %q", got, want)
+	}
+}

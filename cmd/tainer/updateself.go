@@ -235,6 +235,11 @@ func podLine(p imagecheck.PodReport) string {
 	if p.Parts != "" {
 		s += "  " + p.Parts
 	}
+	// The control pod is checked by version, so the listing can say which;
+	// other pods are compared by digest and have no versions to show.
+	if c := p.Control; c != nil && c.State == imagecheck.ControlUpdate && c.Running != "" && c.Stable != "" {
+		s += fmt.Sprintf("  %s → %s", c.Running, c.Stable)
+	}
 	if p.State == "running" {
 		s += "  (restarts it)"
 	}
