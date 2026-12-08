@@ -8,7 +8,7 @@
         pkg-dist-menu pkg-dist-menu-signed pkg-dist-menu-notarised release-files
 
 # Single source of truth for the binary version.
-VERSION := 1.6.1
+VERSION := 1.6.2
 MENU_VERSION ?= $(VERSION)
 LDFLAGS := -X main.version=$(VERSION)
 
