@@ -642,6 +642,11 @@ func refreshOutdatedPod(ctx context.Context, ops replaceOps, project string, ref
 // then db with dbStopTimeout, then web), so the database shuts down
 // cleanly. A stop that fails is logged and the container is removed anyway
 // — an old container is never reused; a removal that fails is returned.
+// A container that doesn't exist is already where replacement wants it:
+// roles covers every container a pod can have, not only the ones this pod
+// made (a database-less pod has no -db), and a replace that failed halfway
+// has already removed some — "not found" is success for both stop and
+// remove, or a retry would wedge forever on the first missing name.
 func replaceOutdatedPod(ctx context.Context, ops replaceOps, project string, roles []string) error {
 	for i := len(roles) - 1; i >= 0; i-- {
 		var timeout *int
@@ -650,13 +655,13 @@ func replaceOutdatedPod(ctx context.Context, ops replaceOps, project string, rol
 			timeout = &t
 		}
 		name := ContainerName(project, roles[i])
-		if err := ops.stop(ctx, name, timeout); err != nil {
+		if err := ops.stop(ctx, name, timeout); err != nil && !isNotFound(err) {
 			log.Printf("%s did not stop cleanly; replacing it anyway", name)
 		}
 	}
 	for _, role := range roles {
 		name := ContainerName(project, role)
-		if err := ops.remove(ctx, name); err != nil {
+		if err := ops.remove(ctx, name); err != nil && !isNotFound(err) {
 			return removeErr(project, Container{Name: name, Role: role}, "replace", err)
 		}
 	}

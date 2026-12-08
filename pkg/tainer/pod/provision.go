@@ -215,8 +215,10 @@ func ensureBuiltInControlPod(ctx context.Context, ops controlOps) error {
 
 	if stale {
 		// Followers share the leader's network, so replace the whole pod.
+		// A container already gone (a replace that failed halfway) is the
+		// state this loop wants, not an error.
 		for _, role := range roles {
-			if err := ops.remove(ctx, ContainerName(m.Project.Name, role)); err != nil {
+			if err := ops.remove(ctx, ContainerName(m.Project.Name, role)); err != nil && !isNotFound(err) {
 				return fmt.Errorf("replace the old control pod: %w", err)
 			}
 		}

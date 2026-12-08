@@ -1,9 +1,13 @@
 package pod
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cyber5-io/tainer/pkg/tainer/engine"
@@ -165,6 +169,54 @@ func TestReplaceOutdatedPodStopsGracefullyFirst(t *testing.T) {
 	}
 	if _, err := run(nil, errors.New("busy")); err == nil {
 		t.Error("failed removal: want the start stopped")
+	}
+}
+
+// Replacement covers every role a pod can have, so some containers may
+// simply not exist: a database-less pod never had a -db, and a replace
+// that failed halfway left some already removed. "Not found" from a stop
+// or a remove is the state replacement wants, never an error — a pod with
+// a phantom role must replace cleanly, and a retry after a partial
+// replace must not wedge on the containers the first attempt removed.
+func TestReplaceOutdatedPodToleratesMissingContainers(t *testing.T) {
+	notFound := errors.New(`container "x" not found`)
+	run := func(gone map[string]bool) (logged string, err error) {
+		var buf bytes.Buffer
+		log.SetOutput(&buf)
+		defer log.SetOutput(os.Stderr)
+		ops := replaceOps{
+			stop: func(_ context.Context, name string, _ *int) error {
+				if gone[name] {
+					return notFound
+				}
+				return nil
+			},
+			remove: func(_ context.Context, name string) error {
+				if gone[name] {
+					return notFound
+				}
+				return nil
+			},
+		}
+		err = replaceOutdatedPod(context.Background(), ops, "site", []string{RoleWeb, RoleDB, RoleApp})
+		return buf.String(), err
+	}
+
+	// database: none pod — the -db container never existed.
+	logged, err := run(map[string]bool{ContainerName("site", RoleDB): true})
+	if err != nil {
+		t.Errorf("phantom db: err %v, want the replace to proceed", err)
+	}
+	if strings.Contains(logged, "did not stop cleanly") {
+		t.Errorf("phantom db: logged %q; a missing container is not an unclean stop", logged)
+	}
+
+	// Retry after a partial replace: web and db are already gone.
+	if _, err := run(map[string]bool{
+		ContainerName("site", RoleWeb): true,
+		ContainerName("site", RoleDB):  true,
+	}); err != nil {
+		t.Errorf("retry after partial replace: err %v, want it to proceed", err)
 	}
 }
 
