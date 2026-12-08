@@ -12,11 +12,12 @@ depends:
   - crun
   - nftables
 contents:
-  - src: dist/linux-stage/tainer
+  # Must match LINUX_STAGE in the Makefile (nfpm does not expand env here).
+  - src: dist/build/linux-stage/tainer
     dst: /opt/tainer/bin/tainer
     file_info:
       mode: 0755
-  - src: dist/linux-stage/cyberstackd
+  - src: dist/build/linux-stage/cyberstackd
     dst: /opt/tainer/bin/cyberstackd
     file_info:
       mode: 0755
