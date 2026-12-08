@@ -364,3 +364,29 @@ func TestAccountCommandsFailLoudlyWithoutHome(t *testing.T) {
 		}
 	}
 }
+
+func TestLogoutRevokeIsCapped(t *testing.T) {
+	dir := t.TempDir()
+	saveSession(t, dir, 10*time.Minute)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release // hold every request until the test ends
+	}))
+	t.Cleanup(func() { close(release); srv.Close() })
+	orig := logoutRevokeTimeout
+	logoutRevokeTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { logoutRevokeTimeout = orig })
+
+	start := time.Now()
+	var out bytes.Buffer
+	code := runLogout([]string{"--json"}, &out, dir, &accounts.Client{BaseURL: srv.URL, HTTP: srv.Client()})
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out.String())
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("logout took %v against a hanging service; the revoke must be capped", took)
+	}
+	if s, _ := accounts.Load(dir); s != nil {
+		t.Error("store not cleared")
+	}
+}

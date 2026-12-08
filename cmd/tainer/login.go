@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -354,6 +355,11 @@ func isUnreachable(err error) bool {
 	return true
 }
 
+// logoutRevokeTimeout caps the courtesy server-side revoke on logout: the
+// local sign-out never waits on a slow or unreachable id service. A var so
+// tests can shorten it.
+var logoutRevokeTimeout = 3 * time.Second
+
 // runLogout implements `tainer logout`: best-effort server-side revoke, then
 // the local session is always removed.
 func runLogout(args []string, out io.Writer, dir string, c *accounts.Client) int {
@@ -363,7 +369,9 @@ func runLogout(args []string, out io.Writer, dir string, c *accounts.Client) int
 		jsonActive = true
 	}
 	if sess, err := accounts.Load(dir); err == nil && sess != nil {
-		_ = c.Logout(sess.RefreshToken)
+		rc := *c
+		rc.HTTP = &http.Client{Timeout: logoutRevokeTimeout}
+		_ = rc.Logout(sess.RefreshToken)
 	}
 	if err := accounts.Clear(dir); err != nil {
 		return accountFailTo(out, asJSON, "command-failed", "could not remove the session: "+err.Error())
