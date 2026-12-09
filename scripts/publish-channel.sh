@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Publish a built release to the channel repo (tainer-get): update latest.json
 # and versions.txt there, commit "build: <version>", tag vX.Y.Z, push, then
-# upload the pkg as that release's asset. Deploying stays a deliberate step:
-# scripts/promote vX.Y.Z in tainer-get moves the live tag and Enhance redeploys.
+# upload the pkg — and any Linux .deb from make linux-dist — as that release's
+# assets. Deploying stays a deliberate step: scripts/promote vX.Y.Z in
+# tainer-get moves the live tag and Enhance redeploys.
 #
 # --dry-run prints what would run instead of running it.
 set -euo pipefail
@@ -18,6 +19,13 @@ LATEST="$ROOT/dist/releases/latest.json"
 KEEP=3   # versions kept on the channel: current + two back
 
 [ -f "$PKG" ] || { echo "publish-channel: missing $PKG — run make release first" >&2; exit 1; }
+DEBS=()
+for deb in "$ROOT/dist/build/tainer_${VERSION}_"*.deb; do
+    [ -f "$deb" ] && DEBS+=("$deb")
+done
+if [ "${#DEBS[@]}" -eq 0 ]; then
+    echo "publish-channel: no Linux installers for $VERSION (run make linux-dist to include them)" >&2
+fi
 [ -d "$CHANNEL/.git" ] || { echo "publish-channel: no channel repo at $CHANNEL" >&2; exit 1; }
 if [ -n "$(git -C "$CHANNEL" status --porcelain)" ]; then
     echo "publish-channel: $CHANNEL has uncommitted changes" >&2; exit 1
@@ -37,6 +45,7 @@ echo "$sha  $PKG" | shasum -a 256 -c - >/dev/null
 if [ "$dry" = 1 ]; then
     echo "would publish $VERSION ($sha) to $CHANNEL and cyber5-io/tainer-get, keeping:"
     { echo "$VERSION $sha"; grep -v "^$VERSION " "$CHANNEL/versions.txt"; } | head -$KEEP
+    echo "with assets: $PKG ${DEBS[*]:-}"
     exit 0
 fi
 
@@ -50,6 +59,6 @@ git -C "$CHANNEL" tag -a "v$VERSION" -m "tainer $VERSION"
 git -C "$CHANNEL" push origin main "v$VERSION"
 
 gh release create "v$VERSION" --repo cyber5-io/tainer-get --verify-tag \
-    --title "tainer $VERSION" --notes "$notes" "$PKG"
+    --title "tainer $VERSION" --notes "$notes" "$PKG" ${DEBS[@]+"${DEBS[@]}"}
 
 echo "published $VERSION — deploy with: $CHANNEL/scripts/promote v$VERSION"
