@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -37,4 +38,21 @@ func TestDaemonArgsPassesTainerMeAlias(t *testing.T) {
 		}
 	}
 	t.Errorf("missing adjacent -dns-alias tainer.me=tainer-router-web pair: %v", args)
+}
+
+func TestLinuxUnitAliasMatchesDaemonArgs(t *testing.T) {
+	b, err := os.ReadFile("../../../packaging/linux/cyberstack.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "-dns-alias tainer.me=" + router.WebContainerName
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "ExecStart=") {
+			if !strings.Contains(line, want) {
+				t.Errorf("unit ExecStart lacks %q: %s", want, line)
+			}
+			return
+		}
+	}
+	t.Fatal("no ExecStart line in cyberstack.service")
 }

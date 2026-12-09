@@ -6,7 +6,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/opt/tainer/bin/cyberstackd -backend native
+ExecStart=/opt/tainer/bin/cyberstackd -backend native -dns-alias tainer.me=tainer-router-web
 Delegate=yes
 Restart=on-failure
 RestartSec=2
