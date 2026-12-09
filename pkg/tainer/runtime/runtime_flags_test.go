@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/cyber5-io/tainer/pkg/tainer/network"
+	"github.com/cyber5-io/tainer/pkg/tainer/router"
 )
 
 func TestDaemonArgsIncludesDNSPortAndMode(t *testing.T) {
@@ -26,4 +27,14 @@ func TestDaemonArgsDefaultMode(t *testing.T) {
 	if !strings.Contains(strings.Join(args, " "), "vmnet-helper") {
 		t.Errorf("performance mode should pass vmnet-helper: %v", args)
 	}
+}
+
+func TestDaemonArgsPassesTainerMeAlias(t *testing.T) {
+	args := DaemonArgs("/tmp/x.sock", network.ModeCompatibility, 7753)
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-dns-alias" && args[i+1] == "tainer.me="+router.WebContainerName {
+			return
+		}
+	}
+	t.Errorf("missing adjacent -dns-alias tainer.me=tainer-router-web pair: %v", args)
 }

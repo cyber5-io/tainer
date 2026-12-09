@@ -102,12 +102,13 @@ The daemon picks the host uplink once, at start, for masquerade. Test each, rest
 
 ## Stage 10. DNS and resolv.conf variants
 
-Container DNS is generated from the host's resolver configuration. Test on each:
+Containers get `nameserver <bridge gateway>` written into their `/etc/resolv.conf` at container start. The engine's DNS responder listens there: `*.tainer.me` names (and subdomains) are answered with the router container's IP (`-dns-alias tainer.me=tainer-router-web`), so pods reach each other and themselves through their public URLs; everything else is forwarded to upstreams derived from the host's resolver configuration. Test on each:
 
-1. systemd-resolved host (`/etc/resolv.conf` -> `127.0.0.53`). Expect: containers get a usable upstream, not the loopback stub, which is unreachable from a container netns.
+1. systemd-resolved host (`/etc/resolv.conf` -> `127.0.0.53`). Expect: forwarded queries use a real upstream, not the loopback stub, which is unreachable from a container netns.
 2. Non-resolved host: plain static `/etc/resolv.conf` with real nameservers.
 3. Host with NetworkManager dnsmasq, and with the VPN rewriting resolv.conf.
-4. In each: `tainer exec <pod> cat /etc/resolv.conf` (it must match the host's real upstreams, picked from `/run/systemd/resolve/resolv.conf` first, then `/etc/resolv.conf`, falling back to public resolvers only when neither has a non-loopback nameserver), then `tainer exec <pod> getent hosts example.com` and `getent hosts <project>.tainer.me`. The file is regenerated on every container start, so after the VPN or resolver changes, restart the pod and re-check.
+4. In each: `tainer exec <pod> cat /etc/resolv.conf` (it must contain exactly `nameserver <bridge gateway>`, not the host's upstreams), then `tainer exec <pod> getent hosts <project>.tainer.me` (must return the router container's IP, from inside the pod itself and from a second pod) and `getent hosts example.com` (must resolve via forwarding). The forwarding upstreams come from `/run/systemd/resolve/resolv.conf` first, then `/etc/resolv.conf`, falling back to public resolvers only when neither has a non-loopback nameserver. They are re-derived from the host, so after the VPN or resolver changes, check `getent hosts example.com` again (a pod restart is no longer needed to pick up new upstreams; confirm that, and record it if not). The resolv.conf file itself is rewritten on every container start.
+5. Over HTTPS: `tainer exec <pod> curl -sI https://<project>.tainer.me` must succeed through the router with a valid cert.
 
 ## Stage 11. Image store and registries
 

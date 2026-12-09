@@ -186,6 +186,9 @@ func dialAndPing(ctx context.Context, socket string) (*engine.Client, error) {
 // -console-log is always on — captures the in-VM kernel + init + agent
 // log to <socketDir>/console.log so panics inside the guest are
 // recoverable. Tiny cost (file grows ~MB/min idle) for big debuggability.
+//
+// -dns-alias points tainer.me at the router container so pods reach each
+// other and themselves through their public URLs.
 func DaemonArgs(socket string, mode network.Mode, dnsPort int) []string {
 	consoleLog := filepath.Join(filepath.Dir(socket), "console.log")
 	return []string{
@@ -193,6 +196,7 @@ func DaemonArgs(socket string, mode network.Mode, dnsPort int) []string {
 		"-dns-port", fmt.Sprintf("%d", dnsPort),
 		"-network-mode", string(mode),
 		"-console-log", consoleLog,
+		"-dns-alias", "tainer.me=" + router.WebContainerName,
 	}
 }
 
