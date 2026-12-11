@@ -26,6 +26,7 @@ type v1RuntimeConfig struct {
 	Limits   PHPLimits    `yaml:"limits,omitempty"`
 	Shell    string       `yaml:"shell,omitempty"`
 	BuildDir string       `yaml:"build-dir,omitempty"`
+	Packages []string     `yaml:"packages,omitempty"`
 }
 
 func init() {
@@ -50,6 +51,7 @@ func migrateV1Impl(m *Manifest, raw []byte) error {
 		PHPLimits: v1.Runtime.Limits,
 		Shell:     v1.Runtime.Shell,
 		BuildDir:  v1.Runtime.BuildDir,
+		Packages:  v1.Runtime.Packages,
 	}
 	m.Mounts = v1.Mounts
 	// Preserve an existing pod size (some version:1 manifests already carried

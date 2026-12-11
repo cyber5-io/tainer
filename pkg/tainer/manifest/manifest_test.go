@@ -400,3 +400,41 @@ func TestNamedPodSizesAreValid(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimePackagesParsed(t *testing.T) {
+	m, err := ParseBytes([]byte(`
+project:
+  name: aerum
+  type: nodejs
+runtime:
+  node: "22"
+  database: none
+  packages: [chromium, font-noto-cjk]
+`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	got := m.Runtime.Packages
+	if len(got) != 2 || got[0] != "chromium" || got[1] != "font-noto-cjk" {
+		t.Fatalf("runtime.packages = %v, want [chromium font-noto-cjk]", got)
+	}
+}
+
+func TestRuntimePackagesParsedV2(t *testing.T) {
+	m, err := ParseBytes([]byte(`
+version: 2
+project:
+  name: aerum
+  type: nodejs
+runtime:
+  node: "22"
+  database: none
+  packages: [chromium]
+`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(m.Runtime.Packages) != 1 || m.Runtime.Packages[0] != "chromium" {
+		t.Fatalf("v2 runtime.packages = %v, want [chromium]", m.Runtime.Packages)
+	}
+}

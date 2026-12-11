@@ -150,6 +150,10 @@ type RuntimeConfig struct {
 	PHPLimits PHPLimits    `yaml:"php-limits,omitempty"`
 	Shell     string       `yaml:"shell,omitempty"`
 	BuildDir  string       `yaml:"build-dir,omitempty"` // react: dir served by Caddy in prod mode
+	// Packages are OS packages (base-image names; Alpine today) kept
+	// installed in the app container across starts. Not part of
+	// ManifestHash: list edits install incrementally, never recreate.
+	Packages []string `yaml:"packages,omitempty"`
 }
 
 type PodConfig struct {

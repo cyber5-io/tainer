@@ -342,6 +342,10 @@ func Start(ctx context.Context, eng *engine.Client, opts StartOptions) (*StartRe
 		anyWork = anyWork || started
 	}
 
+	// Declared OS packages ride every start: a no-op local check when the
+	// rw layer already has them, a real install only on fresh containers.
+	ensureRuntimePackages(ctx, eng, m.Project.Name, m.Runtime.Packages, notices)
+
 	allPods, err := List(ctx, eng)
 	if err != nil {
 		return nil, err
