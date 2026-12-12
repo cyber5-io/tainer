@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 
@@ -278,6 +279,12 @@ func (d *run) checkAgent(ctx context.Context, eng *engine.Client) {
 // NAT path).
 func (d *run) checkNetworkMode() {
 	d.start("network")
+	if goruntime.GOOS == "linux" {
+		// Network modes (perf/compat/hybrid) steer the macOS VM data
+		// path; the native backend has neither VM nor gvproxy.
+		d.add(Result{Name: "network", Status: StatusOK, Detail: "running natively (bridge network)"})
+		return
+	}
 	mode, err := network.ReadMode(network.DefaultModeFile())
 	if err != nil {
 		d.add(Result{Name: "network", Status: StatusWarn,
@@ -449,23 +456,64 @@ const dnsRepairHint = `sudo sh -c 'mkdir -p /etc/resolver && printf "nameserver 
 // is down, or vice versa after a half-finished install.
 func (d *run) checkDNS(ctx context.Context) {
 	d.start("dns")
+	if goruntime.GOOS == "linux" {
+		// Linux has no /etc/resolver; *.tainer.me resolves through the
+		// system resolver (public wildcard → 127.0.0.1, or a local
+		// override). The truth is whether that resolution works.
+		sysAddr, sysErr := querySystemDNS(ctx, "doctor-probe.tainer.me")
+		d.add(dnsResult(goruntime.GOOS, false, "", nil, sysAddr, sysErr))
+		return
+	}
 	installed := dns.IsResolverInstalled(dnsPort)
 	addr, qerr := queryLocalDNS(ctx, "doctor-probe.tainer.me")
+	d.add(dnsResult(goruntime.GOOS, installed, addr, qerr, "", nil))
+}
 
+// querySystemDNS resolves host through the OS resolver and returns the
+// first IPv4 address.
+func querySystemDNS(ctx context.Context, host string) (string, error) {
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
+	if err != nil {
+		return "", err
+	}
+	if len(ips) == 0 {
+		return "", fmt.Errorf("no A records for %s", host)
+	}
+	return ips[0].String(), nil
+}
+
+// dnsResult decides the dns check from gathered facts. On darwin the facts
+// are the /etc/resolver hook and a direct query to the embedded responder;
+// on linux, a lookup through the system resolver.
+func dnsResult(goos string, installed bool, respAddr string, respErr error, sysAddr string, sysErr error) Result {
+	if goos == "linux" {
+		switch {
+		case sysErr == nil && sysAddr == "127.0.0.1":
+			return Result{Name: "dns", Status: StatusOK, Detail: "*.tainer.me → 127.0.0.1 (system DNS)"}
+		case sysErr != nil:
+			return Result{Name: "dns", Status: StatusFail,
+				Detail: "*.tainer.me does not resolve: " + sysErr.Error(),
+				Hint:   "this network's resolver may filter answers pointing at 127.0.0.1 (DNS rebind protection) — try another network or add a local DNS override for tainer.me"}
+		default:
+			return Result{Name: "dns", Status: StatusFail,
+				Detail: "*.tainer.me resolved to " + sysAddr + " (expected 127.0.0.1)",
+				Hint:   "something on this network rewrites tainer.me answers — try another network or add a local DNS override"}
+		}
+	}
 	switch {
-	case installed && qerr == nil && addr == "127.0.0.1":
-		d.add(Result{Name: "dns", Status: StatusOK, Detail: "*.tainer.me → 127.0.0.1"})
-	case installed && qerr != nil:
-		d.add(Result{Name: "dns", Status: StatusFail,
-			Detail: "resolver installed but the local DNS responder isn't answering: " + qerr.Error(),
-			Hint:   "the daemon serves DNS — bring it up with `tainer doctor --fix`"})
+	case installed && respErr == nil && respAddr == "127.0.0.1":
+		return Result{Name: "dns", Status: StatusOK, Detail: "*.tainer.me → 127.0.0.1"}
+	case installed && respErr != nil:
+		return Result{Name: "dns", Status: StatusFail,
+			Detail: "resolver installed but the local DNS responder isn't answering: " + respErr.Error(),
+			Hint:   "the daemon serves DNS — bring it up with `tainer doctor --fix`"}
 	case installed:
-		d.add(Result{Name: "dns", Status: StatusFail,
-			Detail: "local DNS answered " + addr + " (expected 127.0.0.1)"})
+		return Result{Name: "dns", Status: StatusFail,
+			Detail: "local DNS answered " + respAddr + " (expected 127.0.0.1)"}
 	default:
-		d.add(Result{Name: "dns", Status: StatusFail,
+		return Result{Name: "dns", Status: StatusFail,
 			Detail: "OS resolver hook not installed for tainer.me",
-			Hint:   dnsRepairHint})
+			Hint:   dnsRepairHint}
 	}
 }
 

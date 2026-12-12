@@ -3,6 +3,7 @@ package pod
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"testing"
 )
@@ -130,5 +131,29 @@ func TestEnsurePackagesAllowsVersionPins(t *testing.T) {
 	ensurePackages(context.Background(), f.run, []string{"chromium=120.0.1", "font-noto~2023"}, &out)
 	if len(f.calls) != 1 {
 		t.Fatalf("version-pinned names are valid, expected the check to run, got %d calls (out=%q)", len(f.calls), out.String())
+	}
+}
+
+func TestRemoveForKeyRotationToleratesMissingContainers(t *testing.T) {
+	var buf strings.Builder
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+
+	calls := 0
+	remove := func(_ context.Context, name string) error {
+		calls++
+		if calls == 1 {
+			return errors.New(`container "tainer-x-web": container "tainer-x-web" not found`)
+		}
+		return errors.New("engine: remove tainer-x-app: boom")
+	}
+	removeForKeyRotation(context.Background(), remove, "x", []string{"web", "app"})
+	logged := buf.String()
+	if strings.Contains(logged, "tainer-x-web") {
+		t.Fatalf("a missing container is already removed — must not be logged, got %q", logged)
+	}
+	if !strings.Contains(logged, "tainer-x-app") || !strings.Contains(logged, "boom") {
+		t.Fatalf("a real removal failure must still be logged, got %q", logged)
 	}
 }

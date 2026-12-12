@@ -8,6 +8,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -199,5 +200,47 @@ func TestDNSRepairHint(t *testing.T) {
 	}
 	if strings.Contains(dnsRepairHint, "tainer start") {
 		t.Errorf("start no longer installs the resolver: %s", dnsRepairHint)
+	}
+}
+
+func TestDNSResultLinux(t *testing.T) {
+	// Linux has no /etc/resolver: the truth is whether the system resolver
+	// answers *.tainer.me with 127.0.0.1 (public wildcard or local override).
+	r := dnsResult("linux", false, "", nil, "127.0.0.1", nil)
+	if r.Status != StatusOK {
+		t.Fatalf("linux + system resolution works must be ok, got %+v", r)
+	}
+	r = dnsResult("linux", false, "", nil, "", errors.New("NXDOMAIN"))
+	if r.Status != StatusFail || !strings.Contains(r.Detail, "resolve") {
+		t.Fatalf("linux + no resolution must fail mentioning resolution, got %+v", r)
+	}
+	if strings.Contains(r.Hint, "/etc/resolver") {
+		t.Fatalf("linux hint must not mention the macOS /etc/resolver path, got %q", r.Hint)
+	}
+	r = dnsResult("linux", false, "", nil, "10.0.0.7", nil)
+	if r.Status != StatusFail || !strings.Contains(r.Detail, "10.0.0.7") {
+		t.Fatalf("linux + wrong address must fail naming it, got %+v", r)
+	}
+}
+
+func TestDNSResultDarwin(t *testing.T) {
+	if r := dnsResult("darwin", true, "127.0.0.1", nil, "", nil); r.Status != StatusOK {
+		t.Fatalf("darwin healthy must be ok, got %+v", r)
+	}
+	if r := dnsResult("darwin", false, "", nil, "", nil); r.Status != StatusFail || !strings.Contains(r.Hint, "/etc/resolver") {
+		t.Fatalf("darwin missing hook must fail with the resolver hint, got %+v", r)
+	}
+	if r := dnsResult("darwin", true, "", errors.New("timeout"), "", nil); r.Status != StatusFail {
+		t.Fatalf("darwin responder down must fail, got %+v", r)
+	}
+	if r := dnsResult("darwin", true, "10.1.1.1", nil, "", nil); r.Status != StatusFail {
+		t.Fatalf("darwin wrong answer must fail, got %+v", r)
+	}
+}
+
+func TestDNSResultLinuxHintNamesRebindProtection(t *testing.T) {
+	r := dnsResult("linux", false, "", nil, "", errors.New("no such host"))
+	if !strings.Contains(r.Hint, "rebind") {
+		t.Fatalf("the failure hint should explain rebind protection, got %q", r.Hint)
 	}
 }

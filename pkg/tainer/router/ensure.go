@@ -21,8 +21,12 @@ const (
 	// pulled image's stored name. Short refs like "caddy:2-alpine"
 	// get normalized at pull time but lookup is exact, causing
 	// "image not known" on create.
-	caddyImage    = "docker.io/library/caddy:2-alpine"
-	sshpiperImage = "docker.io/farmer1992/sshpiperd:latest"
+	caddyImage = "docker.io/library/caddy:2-alpine"
+	// Pinned: upstream's moving `latest` broke amd64 (its 1.6.x workingdir
+	// plugin dropped -allow-baduser-name while Macs ran a cached 1.5.4).
+	// v1.5.4 is the version validated in production on macOS. Bump
+	// deliberately, testing both arches (tain-141).
+	sshpiperImage = "docker.io/farmer1992/sshpiperd:v1.5.4"
 	caddyAdmin    = "127.0.0.1:2019"
 )
 

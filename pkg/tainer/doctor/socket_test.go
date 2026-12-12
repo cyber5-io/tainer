@@ -59,8 +59,11 @@ func TestPortConflictUnknownOwnerIsFlagged(t *testing.T) {
 	if r.Status != StatusFail || !strings.Contains(r.Detail, "owner not visible") || !strings.Contains(r.Hint, "no fallback") {
 		t.Errorf("engine down + unknown owner must fail with guidance: %+v", r)
 	}
-	if r := portConflictResult("443", "", 0, true); r.Status != StatusWarn {
-		t.Errorf("engine up + unknown owner should warn, got %+v", r)
+	if r := portConflictResult("443", "", 0, true); r.Status != StatusOK {
+		// With the engine up, a foreign listener would have blocked our own
+		// bind — an unattributable listener is almost certainly tainer's
+		// forwarder, and telling the user to "free the port" is misleading.
+		t.Errorf("engine up + unknown owner should be ok (it is our forwarder), got %+v", r)
 	}
 }
 

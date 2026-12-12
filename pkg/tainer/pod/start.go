@@ -294,12 +294,9 @@ func Start(ctx context.Context, eng *engine.Client, opts StartOptions) (*StartRe
 	// below recreates them fresh with the new key. Leader is recreated first,
 	// followers rejoin its netns — the existing create order handles that.
 	if keyGenerated {
-		for _, role := range roles {
-			name := ContainerName(m.Project.Name, role)
-			if err := eng.Remove(ctx, name, true); err != nil {
-				log.Printf("key rotation: remove %s: %v", name, err)
-			}
-		}
+		removeForKeyRotation(ctx, func(ctx context.Context, name string) error {
+			return eng.Remove(ctx, name, true)
+		}, m.Project.Name, roles)
 	}
 
 	// Containers made under older mount rules (an older tainer: a writable
@@ -970,4 +967,17 @@ func makeStartResult(m *manifest.Manifest, podID int) *StartResult {
 		}
 	}
 	return r
+}
+
+// removeForKeyRotation force-removes each role's container so the start
+// loop recreates them with the fresh key mount. A container that does not
+// exist is already in the desired state — on a fresh install none exist,
+// and logging those as errors made every first start look broken.
+func removeForKeyRotation(ctx context.Context, remove func(context.Context, string) error, project string, roles []string) {
+	for _, role := range roles {
+		name := ContainerName(project, role)
+		if err := remove(ctx, name); err != nil && !isNotFound(err) {
+			log.Printf("key rotation: remove %s: %v", name, err)
+		}
+	}
 }

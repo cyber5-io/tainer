@@ -3,6 +3,7 @@ package ssh
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -25,6 +26,11 @@ func ClientConfigContent(identityPath string) string {
 // WriteDropIn writes the client config stanza to path (0644, world-readable so
 // any user's ssh can read the system drop-in).
 func WriteDropIn(path, identityPath string) error {
+	// A fresh Linux install has no ~/.cyberstack yet — the CLI never
+	// creates it there (macOS gets it from the daemon spawn path).
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
 	if err := os.WriteFile(path, []byte(ClientConfigContent(identityPath)), 0644); err != nil {
 		return err
 	}

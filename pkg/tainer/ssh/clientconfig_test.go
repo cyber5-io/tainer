@@ -129,3 +129,13 @@ func TestEnsureUserConfigIncludeCRLFIdempotent(t *testing.T) {
 		t.Errorf("include not first line: %q", first)
 	}
 }
+
+func TestWriteDropInCreatesParentDir(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "not-yet", "0-tainer.conf")
+	if err := WriteDropIn(path, "~/.config/tainer/keys/tainer_rsa"); err != nil {
+		t.Fatalf("WriteDropIn into a missing parent dir: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("drop-in not written: %v", err)
+	}
+}

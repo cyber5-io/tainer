@@ -57,13 +57,18 @@ func parseSSListener(out, port string) (listening bool, name string, pid int) {
 // would have stopped it binding), so it is only a warning.
 func portConflictResult(port, owner string, pid int, engineUp bool) Result {
 	if owner == "" {
-		r := Result{Name: "ports", Status: StatusFail,
+		if engineUp {
+			// A foreign listener would have stopped our own forwarder
+			// binding, so an unattributable listener under a healthy
+			// engine is tainer's own (seeing other users' owners needs
+			// root). Telling the user to free it would be misleading;
+			// a genuinely dead edge is caught by the edge check.
+			return Result{Name: "ports", Status: StatusOK,
+				Detail: "host port " + port + " is held (owner not visible without sudo; with the engine up this is tainer's own forwarder)"}
+		}
+		return Result{Name: "ports", Status: StatusFail,
 			Detail: "host port " + port + " is in use (owner not visible — re-run with sudo to identify it)",
 			Hint:   "tainer needs ports 80 and 443 and has no fallback ports — free the port and re-run"}
-		if engineUp {
-			r.Status = StatusWarn
-		}
-		return r
 	}
 	if strings.Contains(owner, "cyberstack") {
 		return Result{Name: "ports", Status: StatusOK, Detail: "host port " + port + " held by the tainer engine"}
