@@ -481,3 +481,23 @@ func pathExistsForTest(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
 }
+
+func TestHookSkipsRootOnRootDaemonPlatform(t *testing.T) {
+	// On native Linux a root tainer run (an old engine's gateway child, a
+	// stray sudo) must never touch the control pod: root's registry is
+	// empty, so an ensure sees the operator's healthy pod as a stranger's
+	// and replaces it — and the recreate is then refused by the engine's
+	// sudo guard, leaving no dashboard at all (tain-142).
+	f := newHookFake(t)
+	oldRoot := controlAsRoot
+	controlAsRoot = func() bool { return true }
+	t.Cleanup(func() { controlAsRoot = oldRoot })
+	var out bytes.Buffer
+	onRuntimeReady(context.Background(), nil, &out)
+	if f.ensures != 0 || f.launches != 0 || f.presence != 0 {
+		t.Fatalf("root hook must do nothing, got ensures=%d launches=%d presence=%d", f.ensures, f.launches, f.presence)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("root hook must stay silent, wrote %q", out.String())
+	}
+}

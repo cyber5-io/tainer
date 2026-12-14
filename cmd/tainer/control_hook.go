@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -240,7 +241,20 @@ func daemonBootID(cli *engine.Client) string {
 
 // onRuntimeReady keeps the control pod up once per daemon boot. It never
 // fails the caller's command and never spends the caller's deadline.
+// controlAsRoot reports a root run on a platform whose daemon is root
+// (native Linux). Root is never the operator there: its registry is empty,
+// so an ensure would call the operator's healthy control pod a stranger's
+// and replace it, and the recreate is refused by the engine's sudo guard —
+// no dashboard at all (tain-142). The 0.7.6 gateway runs its CLI children
+// as the operator, but older engines and stray sudo runs must stay harmless.
+var controlAsRoot = func() bool {
+	return goruntime.GOOS == "linux" && os.Geteuid() == 0
+}
+
 func onRuntimeReady(ctx context.Context, cli *engine.Client, w io.Writer) {
+	if controlAsRoot() {
+		return
+	}
 	boot := controlBootID(cli)
 	st := readControlState()
 	if boot != "" && st.EnsuredBoot == boot {
