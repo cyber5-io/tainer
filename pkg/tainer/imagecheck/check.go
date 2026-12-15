@@ -2,7 +2,9 @@ package imagecheck
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -107,9 +109,16 @@ func Run(ctx context.Context, d Deps, projects map[string]registry.Project) (Rep
 		if !hasPod || ep.State() == pod.StateStopped {
 			pl.state = "stopped"
 		}
-		m, err := manifest.Load(filepath.Join(projects[n].Path, manifest.FileName))
+		mPath := filepath.Join(projects[n].Path, manifest.FileName)
+		m, err := manifest.Load(mPath)
 		if err != nil {
-			pl.err = fmt.Errorf("manifest: %w", err)
+			// This line lands on the dashboard's Updates page: say what is
+			// wrong in the pod's terms, not the loader's.
+			if errors.Is(err, fs.ErrNotExist) {
+				pl.err = fmt.Errorf("its folder is gone (no tainer.yaml at %s)", mPath)
+			} else {
+				pl.err = fmt.Errorf("its tainer.yaml would not load: %w", err)
+			}
 			plans = append(plans, pl)
 			continue
 		}

@@ -305,6 +305,19 @@ func TestRunPerPodErrorCases(t *testing.T) {
 			t.Fatalf("report %+v", rep)
 		}
 	})
+	t.Run("missing manifest names the file and folder", func(t *testing.T) {
+		f := newFakes()
+		f.pods = []pod.Pod{{Name: "gone", Containers: []pod.Container{{Role: "web", State: "running"}}}}
+		dir := t.TempDir()
+		rep, err := Run(context.Background(), f.deps(), map[string]registry.Project{"gone": {Path: dir, Type: "react", Domain: "gone.tainer.me"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "its folder is gone (no tainer.yaml at " + filepath.Join(dir, manifest.FileName) + ")"
+		if got := rep.Pods[0].Error; got != want {
+			t.Fatalf("error = %q, want %q", got, want)
+		}
+	})
 	t.Run("unparsable ref", func(t *testing.T) {
 		t.Setenv("TAINER_IMAGE_REPO", "nohostrepo@sha256:abc")
 		f := newFakes()
