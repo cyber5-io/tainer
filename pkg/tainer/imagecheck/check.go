@@ -115,7 +115,7 @@ func Run(ctx context.Context, d Deps, projects map[string]registry.Project) (Rep
 			// This line lands on the dashboard's Updates page: say what is
 			// wrong in the pod's terms, not the loader's.
 			if errors.Is(err, fs.ErrNotExist) {
-				pl.err = fmt.Errorf("its folder is gone (no tainer.yaml at %s)", mPath)
+				pl.err = fmt.Errorf("its folder is gone (no tainer.yaml at %s) — `tainer destroy %s` clears it", mPath, n)
 			} else {
 				pl.err = fmt.Errorf("its tainer.yaml would not load: %w", err)
 			}

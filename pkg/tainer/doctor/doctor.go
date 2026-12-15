@@ -13,13 +13,16 @@ package doctor
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -125,6 +128,12 @@ type Options struct {
 	// dashboard instead of only engine-known pods.
 	RegisteredPods []string
 
+	// ProjectPaths, when non-nil, maps each user-visible registered
+	// project to its folder. Doctor then warns about registrations whose
+	// tainer.yaml is gone (folder moved or deleted by hand): they clutter
+	// `tainer list` and fail every update check until destroyed.
+	ProjectPaths map[string]string
+
 	// AccountsDir and BaseDir locate the signed-in account and the config
 	// tree; the settings backup check runs only when both are set.
 	AccountsDir string
@@ -166,8 +175,29 @@ func Run(ctx context.Context, opts Options) Report {
 	d.checkLoginItem(ctx)
 	d.checkBackup(ctx)
 	d.checkPods(ctx, eng)
+	d.checkStaleRegistrations()
 
 	return d.report
+}
+
+// checkStaleRegistrations warns about registered projects whose folder no
+// longer holds a tainer.yaml (moved or deleted by hand). Runs even when
+// the stack is down: the registry is on disk, and the fix is a CLI
+// command, not a running engine.
+func (d *run) checkStaleRegistrations() {
+	names := make([]string, 0, len(d.opts.ProjectPaths))
+	for name := range d.opts.ProjectPaths {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		mp := filepath.Join(d.opts.ProjectPaths[name], manifest.FileName)
+		if _, err := os.Stat(mp); errors.Is(err, fs.ErrNotExist) {
+			d.add(Result{Name: "pod " + name, Status: StatusWarn,
+				Detail: fmt.Sprintf("its folder is gone (no tainer.yaml at %s)", mp),
+				Hint:   fmt.Sprintf("`tainer destroy %s` clears the leftover registration", name)})
+		}
+	}
 }
 
 type run struct {

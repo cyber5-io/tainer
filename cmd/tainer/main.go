@@ -20,9 +20,11 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -228,6 +230,27 @@ func locateManifest(args []string) (manifestPath, projectDir string, err error) 
 		return "", "", err
 	}
 	return findManifestUpward(cwd)
+}
+
+// destroyTarget resolves what `tainer destroy` acts on. A project named
+// explicitly may have lost its folder since it was registered (moved or
+// deleted by hand): its containers and registry entry still need a way
+// out, so the registered name stands in for the unreadable manifest. A
+// manifest that exists but will not parse keeps refusing — destroying
+// under a name we could not verify risks the wrong pod.
+func destroyTarget(args []string) (projectName, projectDir string, err error) {
+	manifestPath, projectDir, err := locateManifest(args)
+	if err != nil {
+		return "", "", err
+	}
+	m, lerr := manifest.Load(manifestPath)
+	if lerr == nil {
+		return m.Project.Name, projectDir, nil
+	}
+	if len(args) > 0 && args[0] != "" && errors.Is(lerr, fs.ErrNotExist) {
+		return args[0], projectDir, nil
+	}
+	return "", "", withCode("manifest-invalid", lerr)
 }
 
 // findManifestUpward walks d → parent → parent... looking for
@@ -848,7 +871,7 @@ func cmdDoctor(args []string) {
 	flags, rest := tui.ParseOutputFlags(args)
 	mode := resolveMode(flags, false)
 
-	opts := doctor.Options{RegisteredPods: visibleProjectNames(), BaseDir: config.BaseDir()}
+	opts := doctor.Options{RegisteredPods: visibleProjectNames(), ProjectPaths: visibleProjectPaths(), BaseDir: config.BaseDir()}
 	if dir, err := accountsDir(); err == nil {
 		opts.AccountsDir = dir
 	}
@@ -1761,11 +1784,8 @@ func cmdDestroy(args []string) {
 		destroyMode = pod.DestroyNuke
 	}
 
-	manifestPath, projectDir, err := locateManifest(fs.Args())
+	projectName, projectDir, err := destroyTarget(fs.Args())
 	must(err)
-	m, err := manifest.Load(manifestPath)
-	must(withCode("manifest-invalid", err))
-	projectName := m.Project.Name
 	must(guardPinned(projectName, pinnedOverride))
 
 	// Only --nuke prompts (data loss is irreversible). --clean is

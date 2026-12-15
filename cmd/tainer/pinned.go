@@ -106,6 +106,17 @@ func withRegisteredProjects(pods []podStatus, reg map[string]registry.Project) [
 	return pods
 }
 
+// visibleProjectPaths maps every user-visible registered project to its
+// folder, for doctor's stale-registration warn.
+func visibleProjectPaths() map[string]string {
+	all := visibleProjects(registry.All())
+	paths := make(map[string]string, len(all))
+	for name, p := range all {
+		paths[name] = p.Path
+	}
+	return paths
+}
+
 // visibleProjectNames lists every user-visible registered project name.
 func visibleProjectNames() []string {
 	all := visibleProjects(registry.All())
