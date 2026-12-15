@@ -63,6 +63,7 @@ tainer talks like a sharp friend who happens to run your infrastructure: smart, 
 - Happy-path copy never exposes plumbing: no socket paths, no uids, no internal names.
 - Marketing punch means confidence, not exclamation marks: short verbs, concrete outcomes ("Push sites live", "Start and stop with one click").
 - Read new copy aloud as if replying to a customer. If it sounds like a server inventory, rewrite it.
+- Release notes (`RELEASE_NOTES`/`MENU_NOTES` → get.tainer.dev `latest.json` → the dashboard's update card) are copy too: one or two short sentences, user-visible benefit first, no platform internals. They render in a small card next to an Update button, not in a changelog.
 
 ## Related Repos
 
