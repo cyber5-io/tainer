@@ -74,6 +74,17 @@ if [[ -z "${RELEASE_NOTES:-}" ]]; then
     fi
 fi
 
+# The note ships verbatim to the dashboard's update card, next to an Update
+# button: keep the first paragraph only, and keep that paragraph short. Full
+# notes can be passed as-is — everything after the first blank line is
+# dropped here.
+RELEASE_NOTES="$(printf '%s\n' "$RELEASE_NOTES" | awk 'BEGIN{RS=""} NR==1' | tr '\n' ' ' | sed -E 's/  +/ /g; s/ +$//')"
+if [[ "${#RELEASE_NOTES}" -gt 220 ]]; then
+    echo "release-files: the release note's first paragraph is ${#RELEASE_NOTES} chars; the update card wants 220 or fewer." >&2
+    echo "  Set RELEASE_NOTES to one or two short sentences, user-visible benefit first (see Copy voice in CLAUDE.md)." >&2
+    exit 1
+fi
+
 check_signed() {
     local pkg="$1" sig
     sig=$(pkgutil --check-signature "$pkg" 2>&1) || { echo "release-files: $pkg is not signed" >&2; return 1; }
