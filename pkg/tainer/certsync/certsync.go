@@ -154,5 +154,5 @@ func DailyRefresh(ctx context.Context, reload func(context.Context) error) {
 	}
 	writeOutcome(Outcome{CheckedAt: now, Refreshed: true})
 	// stderr, not stdout: --json commands own stdout.
-	fmt.Fprintf(os.Stderr, "tainer: refreshed tainer.me certificate (valid to %s)\n", fp.NotAfter.Format("2006-01-02"))
+	fmt.Fprintf(os.Stderr, "tainer: fresh tainer.me certificate installed — good through %s\n", fp.NotAfter.Format("2006-01-02"))
 }

@@ -246,7 +246,7 @@ func Start(ctx context.Context, eng *engine.Client, opts StartOptions) (*StartRe
 		return nil, fmt.Errorf("pod start: %w", err)
 	}
 	if len(missing) > 0 {
-		report("pull", "pulling images", -1, false)
+		report("pull", "downloading what's needed", -1, false)
 	}
 	if err := eng.EnsureImages(ctx, missing...); err != nil {
 		return nil, fmt.Errorf("pod start: %w", err)
@@ -322,7 +322,7 @@ func Start(ctx context.Context, eng *engine.Client, opts StartOptions) (*StartRe
 		return nil, err
 	}
 
-	report("start", "starting containers", -1, false)
+	report("start", "starting up", -1, false)
 	anyWork := false
 	for i, role := range roles {
 		var bindings []engine.PortMap
@@ -365,7 +365,7 @@ func Start(ctx context.Context, eng *engine.Client, opts StartOptions) (*StartRe
 		return nil, err
 	}
 
-	report("start", "pod started", 100, true)
+	report("start", "up and running", 100, true)
 	res := makeStartResult(m, podID)
 	res.AlreadyRunning = !anyWork
 	return res, nil

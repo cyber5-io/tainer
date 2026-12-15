@@ -36,7 +36,7 @@ final class WatchClient: @unchecked Sendable {
     static let escalationDelay: TimeInterval = 60
     static let initialBackoff: TimeInterval = 1
     static let maxBackoff: TimeInterval = 30
-    static let oldCLIHint = "update tainer"
+    static let oldCLIHint = "Update tainer to keep going"
 
     private let executable: String
     private let runner: any ProcessRunner

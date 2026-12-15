@@ -122,8 +122,8 @@ enum DoctorCopy {
     }
 
     static func failureBanner(check: String, detail: String) -> String {
-        let name = check.isEmpty ? "a check" : "the \(check) check"
-        return detail.isEmpty ? "doctor: \(name) failed" : "doctor: \(name) failed — \(detail)"
+        let name = check.isEmpty ? "something" : check
+        return detail.isEmpty ? "Doctor found a problem with \(name)" : "Doctor found a problem with \(name): \(detail)"
     }
 }
 

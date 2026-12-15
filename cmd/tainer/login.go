@@ -246,7 +246,7 @@ func restorePendingMessage(st *backup.State) string {
 // failure is reported but never fails the login. It reports whether the
 // settings were restored.
 func offerRestore(rd *bufio.Reader, out io.Writer, dir string, c *accounts.Client, offer *accounts.BackupInfo) bool {
-	fmt.Fprintf(out, "Settings for this computer were backed up on %s (generation %d).\n", offer.CreatedAt.Local().Format("2 Jan 2006"), offer.Generation)
+	fmt.Fprintf(out, "Settings for this computer were backed up on %s.\n", offer.CreatedAt.Local().Format("2 Jan 2006"))
 	fmt.Fprint(out, "Restore them now? [y/N] ")
 	line, _ := rd.ReadString('\n')
 	if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {

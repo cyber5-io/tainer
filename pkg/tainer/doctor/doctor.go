@@ -209,9 +209,9 @@ func (d *run) checkDaemon(ctx context.Context) *engine.Client {
 	st := runtime.CurrentStatus(ctx, runtime.Options{})
 
 	if st.Reachable {
-		detail := st.Socket
+		detail := "running"
 		if st.PID > 0 {
-			detail = fmt.Sprintf("pid %d · %s", st.PID, st.Socket)
+			detail = fmt.Sprintf("pid %d", st.PID)
 		}
 		d.add(Result{Name: "daemon", Status: StatusOK, Detail: detail})
 	} else if d.opts.Fix {
@@ -258,19 +258,19 @@ func (d *run) checkDaemon(ctx context.Context) *engine.Client {
 func (d *run) checkAgent(ctx context.Context, eng *engine.Client) {
 	d.start("agent")
 	if eng == nil {
-		d.add(Result{Name: "agent", Status: StatusSkip, Detail: "daemon is down"})
+		d.add(Result{Name: "agent", Status: StatusSkip, Detail: "waiting on tainer"})
 		return
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if _, err := pod.List(cctx, eng); err != nil {
 		d.add(Result{Name: "agent", Status: StatusFail,
-			Detail: "daemon up but the container runtime isn't answering: " + err.Error(),
+			Detail: "tainer is up but containers aren't answering: " + err.Error(),
 			Hint:   "restart the stack: `pkill cyberstackd` then `tainer start`"})
 		return
 	}
 	d.agentUp = true
-	d.add(Result{Name: "agent", Status: StatusOK, Detail: "container runtime responding"})
+	d.add(Result{Name: "agent", Status: StatusOK, Detail: "ready for your pods"})
 }
 
 // checkNetworkMode reports the persisted mode and verifies its helper
@@ -282,20 +282,20 @@ func (d *run) checkNetworkMode() {
 	if goruntime.GOOS == "linux" {
 		// Network modes (perf/compat/hybrid) steer the macOS VM data
 		// path; the native backend has neither VM nor gvproxy.
-		d.add(Result{Name: "network", Status: StatusOK, Detail: "running natively (bridge network)"})
+		d.add(Result{Name: "network", Status: StatusOK, Detail: "connected"})
 		return
 	}
 	mode, err := network.ReadMode(network.DefaultModeFile())
 	if err != nil {
 		d.add(Result{Name: "network", Status: StatusWarn,
-			Detail: "mode file unreadable, daemon uses default: " + err.Error()})
+			Detail: "mode file unreadable — using the default: " + err.Error()})
 		return
 	}
 
 	needsGvproxy := mode == network.ModeCompatibility || mode == network.ModeHybrid
 	if needsGvproxy && !processRunning("gvproxy") {
 		d.add(Result{Name: "network", Status: StatusFail,
-			Detail: mode.Name() + " mode — network helper (gvproxy) not running",
+			Detail: mode.Name() + " mode — tainer's network helper (gvproxy) isn't running",
 			Hint:   "restart the stack: `pkill cyberstackd` then `tainer start`"})
 		return
 	}
@@ -315,12 +315,12 @@ func (d *run) checkNetworkMode() {
 func (d *run) checkRouter(ctx context.Context, eng *engine.Client) {
 	d.start("router")
 	if eng == nil || !d.agentUp {
-		d.add(Result{Name: "router", Status: StatusSkip, Detail: "daemon or agent is down"})
+		d.add(Result{Name: "router", Status: StatusSkip, Detail: "waiting on tainer"})
 		return
 	}
 	down := routersDown(ctx, eng)
 	if len(down) == 0 {
-		d.add(Result{Name: "router", Status: StatusOK, Detail: "web + ssh running"})
+		d.add(Result{Name: "router", Status: StatusOK, Detail: "web + ssh traffic flowing"})
 		return
 	}
 	if d.opts.Fix {
@@ -391,7 +391,7 @@ func (d *run) checkEdge() {
 	}
 	if len(dead) == 0 {
 		d.edgeUp = true
-		d.add(Result{Name: "edge", Status: StatusOK, Detail: "host ports 443 + 80 listening"})
+		d.add(Result{Name: "edge", Status: StatusOK, Detail: "listening on 443 + 80 — your sites are reachable"})
 		return
 	}
 	d.add(Result{Name: "edge", Status: StatusFail,
@@ -506,7 +506,7 @@ func dnsResult(goos string, installed bool, respAddr string, respErr error, sysA
 	case installed && respErr != nil:
 		return Result{Name: "dns", Status: StatusFail,
 			Detail: "resolver installed but the local DNS responder isn't answering: " + respErr.Error(),
-			Hint:   "the daemon serves DNS — bring it up with `tainer doctor --fix`"}
+			Hint:   "tainer answers these lookups itself — bring it up with `tainer doctor --fix`"}
 	case installed:
 		return Result{Name: "dns", Status: StatusFail,
 			Detail: "local DNS answered " + respAddr + " (expected 127.0.0.1)"}
@@ -534,10 +534,10 @@ func sshConfigResult(home string) Result {
 	path := filepath.Join(home, ".ssh", "config")
 	data, rerr := os.ReadFile(path)
 	if rerr != nil && os.IsNotExist(rerr) {
-		return Result{Name: name, Status: StatusOK, Detail: "no ~/.ssh/config to update"}
+		return Result{Name: name, Status: StatusOK, Detail: "nothing to set up yet"}
 	}
 	if rerr == nil && includeIsFirst(string(data)) {
-		return Result{Name: name, Status: StatusOK, Detail: "~/.ssh/config already includes the tainer config"}
+		return Result{Name: name, Status: StatusOK, Detail: "tainer config in place"}
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
@@ -546,7 +546,7 @@ func sshConfigResult(home string) Result {
 			Hint:   "fix with: sudo chown $USER ~/.ssh/config (or chmod u+w ~/.ssh/config)"}
 	}
 	f.Close()
-	return Result{Name: name, Status: StatusOK, Detail: "~/.ssh/config is writable"}
+	return Result{Name: name, Status: StatusOK, Detail: "ready to add the tainer config"}
 }
 
 // includeIsFirst reports whether the tainer Include is the first non-empty line.
@@ -567,7 +567,7 @@ func includeIsFirst(content string) bool {
 // still reports.
 func (d *run) checkPods(ctx context.Context, eng *engine.Client) {
 	if eng == nil || !d.agentUp {
-		d.add(Result{Name: "pods", Status: StatusSkip, Detail: "daemon or agent is down"})
+		d.add(Result{Name: "pods", Status: StatusSkip, Detail: "waiting on tainer"})
 		return
 	}
 	if !d.edgeUp {
@@ -594,7 +594,7 @@ func (d *run) checkPods(ctx context.Context, eng *engine.Client) {
 			if pinned {
 				d.add(Result{Name: name, Status: StatusWarn,
 					Detail: "not running",
-					Hint:   "it starts with the stack — run `tainer doctor --fix`"})
+					Hint:   "it starts with tainer — run `tainer doctor --fix`"})
 				continue
 			}
 			d.report.StoppedPods++

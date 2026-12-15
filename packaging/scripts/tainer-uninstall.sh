@@ -81,7 +81,7 @@ main() {
     echo "==> unloading launch agents and daemons"
     clean_launch_items "" "${CONSOLE_UID:-}"
 
-    echo "==> stopping cyberstackd + VM/network helpers"
+    echo "==> stopping tainer's background services"
     pkill -x cyberstackd  2>/dev/null || true
     pkill -f cyberstack-pf 2>/dev/null || true
     pkill -x gvproxy      2>/dev/null || true
@@ -126,7 +126,7 @@ main() {
     fi
 
     echo "==> tainer uninstalled cleanly."
-    [ "$PURGE" -eq 0 ] && echo "    (re-run with --purge to also wipe projects/keys/certs/VM disks)"
+    [ "$PURGE" -eq 0 ] && echo "    (re-run with --purge to also wipe projects, keys, certs and tainer's data disks)"
 }
 
 # Sourced (tests) defines the functions only; run, it uninstalls.

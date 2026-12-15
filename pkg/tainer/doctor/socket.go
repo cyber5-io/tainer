@@ -15,16 +15,16 @@ import (
 func classifySocketErr(socket string, err error) (detail, hint string) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "engine socket missing: " + socket,
+		return "tainer's service socket is missing: " + socket,
 			"is the tainer package installed? (sudo apt install ./tainer.deb) — then make sure the socket unit is enabled: sudo systemctl enable --now cyberstack.socket"
 	case errors.Is(err, syscall.ECONNREFUSED):
-		return "engine socket exists but nothing is answering: " + socket,
-			"the engine service may have failed — check `systemctl status cyberstack.service` and `journalctl -u cyberstack -e`"
+		return "the service socket exists but nothing is answering: " + socket,
+			"the tainer service may have failed — check `systemctl status cyberstack.service` and `journalctl -u cyberstack -e`"
 	case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EACCES):
-		return "permission denied on the engine socket: " + socket,
+		return "permission denied on tainer's service socket: " + socket,
 			"you need to be in the 'cyberstack' group: sudo usermod -aG cyberstack $USER, then log out and back in (check with: groups | grep cyberstack)"
 	}
-	return "cannot reach the engine socket " + socket + ": " + err.Error(),
+	return "cannot reach tainer's service socket " + socket + ": " + err.Error(),
 		"check `systemctl status cyberstack.socket` and `groups | grep cyberstack`"
 }
 
@@ -64,14 +64,14 @@ func portConflictResult(port, owner string, pid int, engineUp bool) Result {
 			// root). Telling the user to free it would be misleading;
 			// a genuinely dead edge is caught by the edge check.
 			return Result{Name: "ports", Status: StatusOK,
-				Detail: "host port " + port + " is held (owner not visible without sudo; with the engine up this is tainer's own forwarder)"}
+				Detail: "host port " + port + " is held (owner not visible without sudo; with tainer up this is its own forwarder)"}
 		}
 		return Result{Name: "ports", Status: StatusFail,
 			Detail: "host port " + port + " is in use (owner not visible — re-run with sudo to identify it)",
 			Hint:   "tainer needs ports 80 and 443 and has no fallback ports — free the port and re-run"}
 	}
 	if strings.Contains(owner, "cyberstack") {
-		return Result{Name: "ports", Status: StatusOK, Detail: "host port " + port + " held by the tainer engine"}
+		return Result{Name: "ports", Status: StatusOK, Detail: "host port " + port + " held by tainer — just as it should be"}
 	}
 	return Result{Name: "ports", Status: StatusFail,
 		Detail: "host port " + port + " is in use by " + owner + " (pid " + strconv.Itoa(pid) + ")",

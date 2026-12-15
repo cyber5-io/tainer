@@ -122,7 +122,7 @@ final class ActionRunner {
         let output = LineCollector()
         let outcome: DoctorOutcome
         if let message = await failure(["doctor", "--fix", "--json"], isDoctor: true, into: output) {
-            await sink.post("doctor: \(message)")
+            await sink.post("Doctor couldn't run: \(message)")
             outcome = .couldNotRun
         } else {
             // A clean exit is a healthy run even if its document can't be read.
@@ -199,7 +199,7 @@ final class ActionRunner {
         } else if let line = errLines.first ?? outLines.last {
             pick = line
         } else {
-            return "tainer exited with status \(status)"
+            return "tainer hit a snag (code \(status)) — Doctor has the details"
         }
         return String(pick.prefix(200))
     }
@@ -265,7 +265,7 @@ final class ActionRunner {
             let reportAllowed = isDoctor && DoctorDocument.parse(lines) != nil
             if !reportAllowed {
                 let tail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                return tail.isEmpty ? "tainer exited with status \(result.status)" : String(tail.suffix(200))
+                return tail.isEmpty ? "tainer hit a snag (code \(result.status)) — Doctor has the details" : String(tail.suffix(200))
             }
         }
         return nil

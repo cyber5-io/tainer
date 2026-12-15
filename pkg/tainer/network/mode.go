@@ -87,17 +87,17 @@ func ParseMode(s string) (Mode, error) {
 func (m Mode) String() string { return string(m) }
 
 // Display returns the label printed by `tainer network mode show` —
-// the one surface where the implementation detail belongs, since
-// that's where users pick a mode and may need to know what each one
-// actually does. Everywhere else (doctor, status) use Name().
+// the surface where users pick a mode, so each label says what the
+// mode is for rather than how it is built. Everywhere else (doctor,
+// status) use Name().
 func (m Mode) Display() string {
 	switch m {
 	case ModePerformance:
-		return "performance (vmnet-helper)"
+		return "performance — the fast lane"
 	case ModeCompatibility:
-		return "compatibility (external-gvproxy)"
+		return "compatibility — plays nicely with VPNs"
 	case ModeHybrid:
-		return "hybrid (gvproxy out, direct gRPC in)"
+		return "hybrid — fast inbound, VPN-friendly outbound"
 	default:
 		return string(m)
 	}

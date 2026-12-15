@@ -150,28 +150,28 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: tainer <command>")
 	fmt.Fprintln(os.Stderr, "")
 	fmt.Fprintln(os.Stderr, "commands:")
-	fmt.Fprintln(os.Stderr, "  init <type> [name] [--size <size>]     scaffold a new project into cwd")
-	fmt.Fprintln(os.Stderr, "  start [project]                        start a project")
-	fmt.Fprintln(os.Stderr, "  stop [project]                         stop a project")
-	fmt.Fprintln(os.Stderr, "  restart [project]                      stop + start a project")
-	fmt.Fprintln(os.Stderr, "  destroy [project] [--clean|--nuke]     tear down a project")
-	fmt.Fprintln(os.Stderr, "  exec <project> [<role>] -- <cmd...>    run a command in a container")
+	fmt.Fprintln(os.Stderr, "  init <type> [name] [--size <size>]     turn this folder into a pod")
+	fmt.Fprintln(os.Stderr, "  start [project]                        bring a project up")
+	fmt.Fprintln(os.Stderr, "  stop [project]                         wind a project down")
+	fmt.Fprintln(os.Stderr, "  restart [project]                      stop + start in one go")
+	fmt.Fprintln(os.Stderr, "  destroy [project] [--clean|--nuke]     tear a project down")
+	fmt.Fprintln(os.Stderr, "  exec <project> [<role>] -- <cmd...>    run a command inside the pod")
 	fmt.Fprintln(os.Stderr, "  wp|composer|artisan|php <args...>      run the tool in the current project")
 	fmt.Fprintln(os.Stderr, "  npm|yarn|pnpm|node <args...>           run the tool in the current project")
-	fmt.Fprintln(os.Stderr, "  logs [project] [role] [--follow]       stream container logs")
-	fmt.Fprintln(os.Stderr, "  config [project]                       show the project manifest")
+	fmt.Fprintln(os.Stderr, "  logs [project] [role] [--follow]       watch your app live")
+	fmt.Fprintln(os.Stderr, "  config [project]                       see how a project is set up")
 	fmt.Fprintln(os.Stderr, "  config set [project] <key> <value>     change pod.size, database, runtime.*, live.domain")
 	fmt.Fprintln(os.Stderr, "  config options [project]               what pod.size, database and runtime can be set to")
-	fmt.Fprintln(os.Stderr, "  status                                 show pod state(s)")
+	fmt.Fprintln(os.Stderr, "  status                                 how everything's doing")
 	fmt.Fprintln(os.Stderr, "  doctor [--fix]                         check every layer of the stack")
-	fmt.Fprintln(os.Stderr, "  list (ls)                              list all pods")
-	fmt.Fprintln(os.Stderr, "  db export <project> [outfile]          dump database")
-	fmt.Fprintln(os.Stderr, "  db import <project> <file>             restore database")
+	fmt.Fprintln(os.Stderr, "  list (ls)                              all your pods at a glance")
+	fmt.Fprintln(os.Stderr, "  db export <project> [outfile]          save your database to a file")
+	fmt.Fprintln(os.Stderr, "  db import <project> <file>             load a database from a file")
 	fmt.Fprintln(os.Stderr, "  update [core|menu|project|--all|--check] [-y]  update tainer, the menu app or pods")
-	fmt.Fprintln(os.Stderr, "  network mode show|set <perf|compat>    inspect / switch network mode")
+	fmt.Fprintln(os.Stderr, "  network mode show|set <perf|compat>    see or switch how traffic flows")
 	fmt.Fprintln(os.Stderr, "  login | logout | whoami                sign in to your tainer account")
 	fmt.Fprintln(os.Stderr, "  signup [email] | password-reset <email>  create an account, or reset its password")
-	fmt.Fprintln(os.Stderr, "  backup now|status|restore [--overwrite]  back up or restore your settings")
+	fmt.Fprintln(os.Stderr, "  backup now|status|restore [--overwrite]  keep your settings safe, or bring them back")
 	fmt.Fprintln(os.Stderr, "  welcome                                show the quickstart screen")
 	fmt.Fprintln(os.Stderr, "  version                                print version")
 }
@@ -451,11 +451,11 @@ func runStatusProjectStyled(s projectStatusSnapshot) {
 	// because the project view is already focused; the daemon health
 	// just needs to be visible.
 	if s.Daemon.Reachable {
-		fmt.Println("  " + tui.MarkSuccess() + "daemon  " + muted.Render(formatDaemonRunningLine(s.Daemon)))
+		fmt.Println("  " + tui.MarkSuccess() + "tainer  " + muted.Render(formatDaemonRunningLine(s.Daemon)))
 	} else {
-		fmt.Println("  " + tui.MarkError() + "daemon  " + muted.Render(formatDaemonRunningLine(s.Daemon)))
+		fmt.Println("  " + tui.MarkError() + "tainer  " + muted.Render(formatDaemonRunningLine(s.Daemon)))
 		fmt.Println()
-		tui.BookendCloseError(0, "Unhealthy", "daemon not reachable — run `tainer start` to bring it up")
+		tui.BookendCloseError(0, "Unhealthy", "tainer isn't running — `tainer start` brings it up")
 		return
 	}
 
@@ -469,7 +469,7 @@ func runStatusProjectStyled(s projectStatusSnapshot) {
 		return
 	}
 	if s.State == "" {
-		fmt.Println("    " + tui.MarkInfo() + s.Project + "  " + muted.Render("not running (no containers)"))
+		fmt.Println("    " + tui.MarkInfo() + s.Project + "  " + muted.Render("not running"))
 	} else {
 		mark := tui.MarkInfo()
 		switch s.State {
@@ -479,7 +479,7 @@ func runStatusProjectStyled(s projectStatusSnapshot) {
 			mark = tui.MarkWarn()
 		}
 		bold := lipgloss.NewStyle().Bold(true)
-		fmt.Println("    " + mark + bold.Render(s.Project) + "  " + muted.Render(fmt.Sprintf("pod %d · %s", s.PodID, s.State)))
+		fmt.Println("    " + mark + bold.Render(s.Project) + "  " + muted.Render(s.State))
 	}
 
 	// --- Containers block (only if we have them) ---
@@ -546,9 +546,13 @@ func runStatusProjectStyled(s projectStatusSnapshot) {
 				runningCt++
 			}
 		}
-		tui.BookendClose(0, "Healthy", fmt.Sprintf("%d/%d containers running", runningCt, len(s.Containers)))
+		if runningCt == len(s.Containers) {
+			tui.BookendClose(0, "Healthy", fmt.Sprintf("everything's up (%d of %d)", runningCt, len(s.Containers)))
+		} else {
+			tui.BookendClose(0, "Healthy", fmt.Sprintf("%d of %d up", runningCt, len(s.Containers)))
+		}
 	} else if s.State == "" {
-		tui.BookendClose(0, "Stopped", "run `tainer start` to bring the pod up")
+		tui.BookendClose(0, "Stopped", "run `tainer start` and see your site")
 	} else {
 		tui.BookendClose(0, s.State)
 	}
@@ -691,16 +695,12 @@ func runStatusStyled(s statusSnapshot) {
 	tui.Bookend("status")
 	muted := lipgloss.NewStyle().Foreground(tui.Colors().Muted)
 
-	// --- Daemon block ---
-	fmt.Println("  " + muted.Render("Daemon"))
+	// --- tainer block ---
+	fmt.Println("  " + muted.Render("tainer"))
 	if s.Daemon.Reachable {
-		fmt.Println("    " + tui.MarkSuccess() + "cyberstackd      " + formatDaemonRunningLine(s.Daemon))
-		fmt.Println("    " + tui.MarkSuccess() + "socket           " + s.Daemon.Socket)
-		fmt.Println("    " + tui.MarkSuccess() + "reachable")
+		fmt.Println("    " + tui.MarkSuccess() + formatDaemonRunningLine(s.Daemon))
 	} else {
-		fmt.Println("    " + tui.MarkError() + "cyberstackd      " + formatDaemonRunningLine(s.Daemon))
-		fmt.Println("    " + tui.MarkInfo() + "socket           " + s.Daemon.Socket)
-		fmt.Println("    " + tui.MarkError() + "not reachable")
+		fmt.Println("    " + tui.MarkError() + formatDaemonRunningLine(s.Daemon))
 		fmt.Println()
 		tui.BookendCloseError(0, "Unhealthy", "run `tainer start` from a project dir to bring the stack up")
 		return
@@ -946,8 +946,13 @@ func cmdDoctor(args []string) {
 
 	ok, warn, fail, skip := rep.Counts()
 	summary := fmt.Sprintf("%d ok", ok)
-	if warn > 0 {
-		summary += fmt.Sprintf(" · %d warning", warn)
+	if warn+fail+skip == 0 && rep.StoppedPods == 0 {
+		summary = fmt.Sprintf("all %d checks green", ok)
+	}
+	if warn == 1 {
+		summary += " · 1 needs a look"
+	} else if warn > 1 {
+		summary += fmt.Sprintf(" · %d need a look", warn)
 	}
 	if fail > 0 {
 		summary += fmt.Sprintf(" · %d failed", fail)
@@ -1176,7 +1181,7 @@ func runInitStyled(opts initcmd.Options) {
 	for _, s := range res.Steps {
 		fmt.Println("  " + initStepLine(s, muted))
 	}
-	tui.BookendClose(time.Since(started), "Ready", "run `tainer start` to bring up the pod")
+	tui.BookendClose(time.Since(started), "Ready", "run `tainer start` and see your site")
 }
 
 // initStepLine renders one Step as a brand-marked output line.
@@ -1203,7 +1208,7 @@ func initStepLine(s initcmd.Step, muted lipgloss.Style) string {
 		return mark + "registered as " + s.Path + suffix
 	case initcmd.KindGitignore:
 		if s.Action == initcmd.StepAdopted {
-			return mark + ".gitignore " + muted.Render("(already had marker)")
+			return mark + ".gitignore " + muted.Render("(already set)")
 		}
 		return mark + ".gitignore updated"
 	default:
@@ -3162,7 +3167,7 @@ func runUpdateBase(outMode tui.OutputMode, rawType string) {
 		must(withCode("unknown-project-type", fmt.Errorf("unknown project type %q (one of: wordpress, php, nodejs, nextjs, nuxtjs, nestjs, react, svelte, sveltekit, kompozi)", rawType)))
 	}
 	started := time.Now()
-	label := "refreshing base image for " + string(canonical)
+	label := "fetching the latest " + string(canonical)
 
 	run := func() error {
 		ctx, cancel := ctxWithTimeout(10 * time.Minute)
@@ -3189,7 +3194,7 @@ func runUpdateBase(outMode tui.OutputMode, rawType string) {
 	case tui.ModePlain:
 		fmt.Printf("%s...\n", label)
 		must(run())
-		fmt.Printf("updated base image for %s   (%.1fs)\n", canonical, time.Since(started).Seconds())
+		fmt.Printf("%s is up to date   (%.1fs)\n", canonical, time.Since(started).Seconds())
 	default:
 		tui.Bookend(string(canonical), "update --base")
 		if err := tui.RunSpinner(label, run); err != nil {
@@ -3233,7 +3238,7 @@ func runUpdateSingle(outMode tui.OutputMode, positional []string) {
 	projectName := m.Project.Name
 
 	started := time.Now()
-	label := "updating images for " + projectName
+	label := "updating " + projectName
 
 	var res updateOutcome
 	run := func() error {
@@ -3281,7 +3286,7 @@ func runUpdateSingle(outMode tui.OutputMode, positional []string) {
 		if res.Started {
 			tui.BookendClose(time.Since(started), "Updated")
 		} else {
-			tui.BookendClose(time.Since(started), "Updated", "still stopped")
+			tui.BookendClose(time.Since(started), "Updated", "ready when you are")
 		}
 	}
 }
@@ -3438,7 +3443,7 @@ func runUpdateAll(outMode tui.OutputMode) {
 		}
 		if outMode == tui.ModeStyled && res.Updated && !res.Started {
 			muted := lipgloss.NewStyle().Foreground(tui.Colors().Muted)
-			fmt.Println("  " + muted.Render(name+" updated (still stopped)"))
+			fmt.Println("  " + muted.Render(name+" updated — ready when you are"))
 		}
 		if outMode == tui.ModePlain {
 			if res.Note != "" {
@@ -3645,9 +3650,11 @@ func runNetworkSet(outMode tui.OutputMode, raw string) {
 
 		muted := lipgloss.NewStyle().Foreground(tui.Colors().Muted)
 		fmt.Println()
-		fmt.Println("  " + tui.MarkSuccess() + string(res.Previous) + muted.Render(" → ") + string(res.New))
-		if len(res.Restarted) > 0 {
-			fmt.Println("  " + tui.MarkSuccess() + fmt.Sprintf("restarted %d pod(s): %s", len(res.Restarted), strings.Join(res.Restarted, ", ")))
+		fmt.Println("  " + tui.MarkSuccess() + res.Previous.Name() + muted.Render(" → ") + res.New.Name())
+		if len(res.Restarted) == 1 {
+			fmt.Println("  " + tui.MarkSuccess() + "restarted " + res.Restarted[0])
+		} else if len(res.Restarted) > 1 {
+			fmt.Println("  " + tui.MarkSuccess() + fmt.Sprintf("restarted %d pods: %s", len(res.Restarted), strings.Join(res.Restarted, ", ")))
 		}
 		for _, f := range res.Failed {
 			fmt.Println("  " + tui.MarkError() + f)

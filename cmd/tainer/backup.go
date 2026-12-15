@@ -88,7 +88,7 @@ func backupNow(out io.Writer, asJSON bool, baseDir, dir string, c *accounts.Clie
 		return accountFailTo(out, asJSON, "backup-failed", st.Error)
 	}
 	if !asJSON {
-		fmt.Fprintf(out, "Settings backed up (generation %d)\n", st.Generation)
+		fmt.Fprintln(out, "Settings backed up just now.")
 		return 0
 	}
 	return writeAccountDoc(out, struct {
@@ -163,11 +163,11 @@ func backupStatus(out io.Writer, asJSON bool, baseDir, dir string, c *accounts.C
 			Machines    []backupMachineDoc   `json:"machines,omitempty"`
 		}{true, st.LastAttempt, st.LastSuccess, st.Generation, st.Error, st.KeyMismatch, restoreAvailableOf(st), machines})
 	}
-	fmt.Fprintln(out, "Settings backup: on")
+	fmt.Fprintln(out, "Sync settings: on")
 	if st.LastSuccess == "" {
 		fmt.Fprintln(out, "Last backup: none yet")
 	} else {
-		fmt.Fprintf(out, "Last backup: %s (generation %d)\n", backup.RelativeTime(st.LastSuccess, time.Now()), st.Generation)
+		fmt.Fprintf(out, "Last backup: %s\n", backup.RelativeTime(st.LastSuccess, time.Now()))
 	}
 	if st.RestorePending {
 		fmt.Fprintln(out, restorePendingMessage(st))
@@ -180,7 +180,7 @@ func backupStatus(out io.Writer, asJSON bool, baseDir, dir string, c *accounts.C
 	}
 	switch {
 	case !listed:
-		fmt.Fprintln(out, "Machines: could not be listed right now")
+		fmt.Fprintln(out, "Machines: couldn't check just now")
 	case len(machines) > 0:
 		fmt.Fprintln(out, "Machines:")
 		for _, m := range machines {
@@ -188,7 +188,6 @@ func backupStatus(out io.Writer, asJSON bool, baseDir, dir string, c *accounts.C
 			if m.ThisMachine {
 				line += " (this computer)"
 			}
-			line += fmt.Sprintf("  generation %d", m.Generation)
 			if m.CreatedAt != "" {
 				if t, err := time.Parse("2006-01-02T15:04:05.000Z07:00", m.CreatedAt); err == nil {
 					line += "  " + t.Format("2 Jan 2006")

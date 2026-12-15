@@ -53,13 +53,13 @@ func Update(ctx context.Context, eng *engine.Client, opts StartOptions, uopt Upd
 			Runtime: defaultRuntimeFor(uopt.BaseType),
 		}
 		report := progress.Reporter(ctx, "update", string(uopt.BaseType))
-		report("pull", "pulling base images", -1, false)
+		report("pull", "downloading the latest", -1, false)
 		for _, role := range RolesForType(uopt.BaseType) {
 			if err := eng.Pull(ctx, ImageRef(m, role)); err != nil {
 				return UpdateResult{}, &engine.DownloadError{Ref: ImageRef(m, role), Cause: err}
 			}
 		}
-		report("pull", "base images updated", 100, true)
+		report("pull", "up to date", 100, true)
 		return UpdateResult{}, nil
 	}
 
@@ -68,13 +68,13 @@ func Update(ctx context.Context, eng *engine.Client, opts StartOptions, uopt Upd
 		return UpdateResult{}, err
 	}
 	report := progress.Reporter(ctx, "update", m.Project.Name)
-	report("pull", "pulling images", -1, false)
+	report("pull", "downloading the latest", -1, false)
 	for _, role := range RolesForPod(m) {
 		if err := eng.Pull(ctx, ImageRefIn(m, role, opts.ProjectDir)); err != nil {
 			return UpdateResult{}, &engine.DownloadError{Ref: ImageRefIn(m, role, opts.ProjectDir), Cause: err}
 		}
 	}
-	report("pull", "images updated", -1, false)
+	report("pull", "downloads done", -1, false)
 	// Capture the prior state before Stop so a stopped pod stays stopped.
 	prior, err := Get(ctx, eng, m.Project.Name)
 	if err != nil {
@@ -103,7 +103,7 @@ type recreateOps struct {
 // restartAfterUpdate says so. A pod that was never created is left alone.
 func recreate(prior *Pod, report func(stage, msg string, pct int, done bool), ops recreateOps) (UpdateResult, error) {
 	if prior == nil {
-		report("restart", "images updated (pod not created)", 100, true)
+		report("restart", "updated — start the pod whenever you're ready", 100, true)
 		return UpdateResult{}, nil
 	}
 	if prior.State() != StateStopped {
@@ -120,7 +120,7 @@ func recreate(prior *Pod, report func(stage, msg string, pct int, done bool), op
 		}
 	}
 	if !restartAfterUpdate(prior) {
-		report("restart", "pod updated (still stopped)", 100, true)
+		report("restart", "updated — ready when you are", 100, true)
 		return UpdateResult{}, nil
 	}
 	if err := ops.start(); err != nil {
