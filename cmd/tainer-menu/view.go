@@ -255,7 +255,7 @@ func (v *popupView) layout(gtx layout.Context) {
 				return v.menuItem(gtx, &v.doctor, symbolIcon(d.Symbol), d.Title, v.pal.menuItemText, font.Medium, d.Busy, d.Enabled)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return v.menuItem(gtx, &v.quit, iconQuit, "Quit Tainer Menu", v.pal.secondaryText, font.Medium, false, true)
+				return v.menuItem(gtx, &v.quit, iconQuit, "Quit tainer menu", v.pal.secondaryText, font.Medium, false, true)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.divider(gtx, 4) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.footerMark(gtx) }),
