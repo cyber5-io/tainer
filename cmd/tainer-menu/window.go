@@ -11,7 +11,7 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// On Linux the menu is a regular window with the desktop's title bar,
+// On Linux the menu is a regular window with tainer's own title bar,
 // created per open and gone on close; everything it shows lives in the
 // app struct. It stays open until it is closed (title bar, Esc, or the
 // tray icon again). Not a popover like the Mac's: Wayland doesn't let a
@@ -76,7 +76,7 @@ func invalidatePopup() {
 
 func runPopup(a *app, w *gioapp.Window) {
 	v := newPopupView(a, w, prefersDark())
-	w.Option(gioapp.Title("tainer menu"), gioapp.Size(windowWidth, 400), gioapp.Decorated(true))
+	w.Option(gioapp.Title("tainer menu"), gioapp.Size(windowWidth, 400), gioapp.Decorated(false))
 	var ops op.Ops
 	for {
 		switch e := w.Event().(type) {

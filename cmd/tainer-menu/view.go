@@ -186,6 +186,7 @@ type popupView struct {
 	tainer paint.ImageOp
 	cyber5 paint.ImageOp
 
+	bar                                             titleBar
 	header, footer, newPod, dashboard, doctor, quit widget.Clickable
 	check, bulk, confirmOK, confirmCancel           widget.Clickable
 	openProject                                     widget.Clickable
@@ -224,7 +225,20 @@ func (v *popupView) layout(gtx layout.Context) {
 	paint.Fill(gtx.Ops, v.pal.background)
 	gtx.Constraints.Min = image.Point{X: gtx.Constraints.Max.X}
 	gtx.Constraints.Max.Y = math.MaxInt32 / 2
-	dims := layout.Inset{Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.bar.Layout(gtx, v.th) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.content(gtx, vs) }),
+	)
+	// Fit the window to its content; the list scrolls past visibleRows.
+	if h := windowDp(dims.Size.Y, gtx.Metric); h != v.height {
+		v.height = h
+		v.w.Option(gioapp.Size(windowWidth, h))
+	}
+}
+
+// content is everything under the title bar.
+func (v *popupView) content(gtx layout.Context, vs viewState) layout.Dimensions {
+	return layout.Inset{Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.brandHeader(gtx, vs) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.statusHeader(gtx, vs) }),
@@ -261,14 +275,12 @@ func (v *popupView) layout(gtx layout.Context) {
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.footerMark(gtx) }),
 		)
 	})
-	// Fit the window to its content; the list scrolls past visibleRows.
-	if h := windowDp(dims.Size.Y, gtx.Metric); h != v.height {
-		v.height = h
-		v.w.Option(gioapp.Size(windowWidth, h))
-	}
 }
 
 func (v *popupView) handleClicks(gtx layout.Context, vs viewState) {
+	for v.bar.close.Clicked(gtx) {
+		v.w.Perform(system.ActionClose)
+	}
 	for v.header.Clicked(gtx) {
 		openURL(linkTainer)
 	}
