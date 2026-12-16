@@ -56,6 +56,7 @@ type app struct {
 	listed         []listedProject // every registered project, from `list --json`
 	updates        updateState
 	openingFolders map[string]bool // folders Open Existing Project is starting
+	picking        bool            // the folder picker is open
 	stopSpinner    chan struct{}
 	busy           map[string]bool // pods with an action in flight
 	doctor         doctorRun

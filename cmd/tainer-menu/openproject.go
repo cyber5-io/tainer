@@ -46,8 +46,19 @@ type folderPicker interface {
 var picker folderPicker = portalPicker{}
 
 // openExistingProject asks for a project folder, then starts it from there.
+// One picker at a time, as the Mac's modal panel allows.
 func (a *app) openExistingProject() {
+	a.mu.Lock()
+	if a.picking {
+		a.mu.Unlock()
+		return
+	}
+	a.picking = true
+	a.mu.Unlock()
 	uri, err := picker.pickFolder(a.ctx)
+	a.mu.Lock()
+	a.picking = false
+	a.mu.Unlock()
 	if err != nil {
 		if a.ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "tainer-menu: folder picker:", err)

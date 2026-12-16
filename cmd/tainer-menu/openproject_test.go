@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -237,5 +238,43 @@ func TestOpenExistingProjectFromThePicker(t *testing.T) {
 func TestOpenProjectRowLabel(t *testing.T) {
 	if openProjectItem != "Open Existing Project…" {
 		t.Fatalf("got %q", openProjectItem)
+	}
+}
+
+type blockingPicker struct {
+	calls   chan struct{}
+	release chan struct{}
+}
+
+func (b blockingPicker) pickFolder(context.Context) (string, error) {
+	b.calls <- struct{}{}
+	<-b.release
+	return "", nil
+}
+
+func TestOnePickerAtATime(t *testing.T) {
+	record(t)
+	p := blockingPicker{calls: make(chan struct{}, 4), release: make(chan struct{})}
+	usePicker(t, p)
+	a := &app{ctx: context.Background(), cli: fakeCLI(t, `echo ok`)}
+	done := make(chan struct{})
+	go func() { a.openExistingProject(); close(done) }()
+	<-p.calls
+	second := make(chan struct{})
+	go func() { a.openExistingProject(); close(second) }()
+	time.Sleep(50 * time.Millisecond)
+	extra := len(p.calls)
+	close(p.release)
+	<-done
+	<-second
+	if extra != 0 {
+		t.Fatalf("a click while the picker is open opens no second one, got %d more", extra)
+	}
+	for len(p.calls) > 0 {
+		<-p.calls
+	}
+	a.openExistingProject()
+	if n := len(p.calls); n != 1 {
+		t.Fatalf("once closed, the picker opens again, got %d", n)
 	}
 }

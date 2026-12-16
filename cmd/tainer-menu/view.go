@@ -132,6 +132,7 @@ var (
 	iconSync      = mustIcon(icons.NotificationSync)
 	iconDownload  = mustIcon(icons.ActionSystemUpdateAlt)
 	iconFolder    = mustIcon(icons.FileFolder)
+	iconClose     = mustIcon(icons.NavigationClose)
 )
 
 func actionIcon(a podAction) *widget.Icon {
@@ -500,7 +501,7 @@ func (v *popupView) updateRows(gtx layout.Context, vs viewState) layout.Dimensio
 				return v.menuItem(gtx, &v.confirmOK, iconDownload, "Update", v.pal.link, font.SemiBold, false, true)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return v.menuItem(gtx, &v.confirmCancel, iconQuit, "Cancel", v.pal.secondaryText, font.Medium, false, true)
+				return v.menuItem(gtx, &v.confirmCancel, iconClose, "Cancel", v.pal.secondaryText, font.Medium, false, true)
 			}),
 		)
 	}
