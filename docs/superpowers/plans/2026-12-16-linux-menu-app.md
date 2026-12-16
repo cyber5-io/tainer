@@ -82,6 +82,26 @@
 - [ ] **Step 6: Implement window.go + view.go** — Gio layout mirroring MenuContent/StatusHeader/PodRow/Theme (spacing, pill colors, row anatomy from Theme.swift; logos from the restored assets); no machine gate beyond compile — visual verification is Task 7. Gate: `GOOS=linux CGO_ENABLED=1 go build ./cmd/tainer-menu` **inside a linux container or on CI** (cgo; expected not to link on the mac) and `go test ./cmd/tainer-menu/` for the pure parts on darwin with window.go excluded by `//go:build linux`.
 - [ ] **Step 7: Commit** — `git commit -m "feat(menu-linux): the popup — the Mac dropdown, pixel for pixel, in Gio"`
 
+### Task 3b: Dropdown parity completion (the Mac app grew past the 10-31 spec)
+
+The current Mac dropdown carries four features the frozen spec inventory predates; Leni's ruling (2026-12-16) — "the menu app interface matches the mac menu app" — makes them requirements. Facts verified in the Mac sources: pod list = watch stream merged with `tainer list --json` (ListRefresher → StackState.applyList, stopped registered projects included); updates = `tainer update --check --json` on launch/daily/after-updates/manual (UpdateChecker.swift), per-pod update action `update <name> --yes --json` (ActionRunner.swift:224), bulk row visibility per BulkRowModel, `update resume` after tainer updates (ActionRunner.swift:237); Open Existing Project = folder/tainer.yaml pick (OpenProjectPanel.projectFolder) → `tainer start --plain` in that folder with OpenProjectCopy strings (ViewModels.swift:103, ActionRunner.swift:150-173); pagination: Mac pages by StackState.pageSize — RULED: Linux keeps scrolling instead (same information, a real window has no menu-height limit); note the deviation in the bring-up checklist.
+
+**Files:**
+- Modify: `cmd/tainer-menu/viewmodel.go` + test (listed-project merge, update badges, bulk row, check-for-updates row state)
+- Create: `cmd/tainer-menu/listrefresh.go` + test (the `tainer list --json` merge, Mac cadence: on popup open and periodically while open)
+- Create: `cmd/tainer-menu/updates.go` + test (UpdateChecker port: check cadence, per-pod + bulk update runs, `update resume`)
+- Create: `cmd/tainer-menu/openproject.go` + test (portal file choice via org.freedesktop.portal.FileChooser, projectFolder validation logic ported, `start --plain` run with OpenProjectCopy strings)
+- Modify: `cmd/tainer-menu/view.go`, `window.go` (menu rows: Check for updates with spinner, Open Existing Project…, per-pod Update buttons, bulk row)
+
+**Interfaces:**
+- Consumes: Task 3's `buildView`/`viewState`, `runAction`, notification sink; Task 1's watch state.
+- Produces: viewState grows `updates` (checking flag, per-pod availability, bulk row model, tainer-release note line) and `listed` merge; on Linux the tainer self-update row is a passive availability note (self-update ships separately) — RULED, phrasing: "tainer <v> is out — update from your package manager".
+
+- [ ] **Step 1: Failing viewmodel tests** — merge semantics (watch wins for live state, listed adds stopped projects), update badge sets, bulk-row visibility mirroring BulkRowModel, check-row spinner state.
+- [ ] **Step 2–5:** implement each file TDD (RED→GREEN per piece); portal FileChooser behind an interface with a fake for tests; `projectFolder` validation as pure, tested logic.
+- [ ] **Step 6: Gates** — `go test ./cmd/tainer-menu/` and `go test ./...` green on darwin, gofmt clean; linux cgo compile still deferred to Task 4.
+- [ ] **Step 7: Commit(s)** — e.g. `feat(menu-linux): the dropdown learns what the Mac app learned — updates, open project, the full pod list`.
+
 ### Task 4: Build the cgo binary on the laptop
 
 Ruling (Leni, 2026-12-16): no CI — compile on the Linux laptop (10.0.4.226, Ubuntu 26.04 amd64, SSH key auth, no passwordless sudo) or in a tainer instance. Laptop is primary; a tainer build pod is the fallback if arm64 cross-compiling from it fights back.
