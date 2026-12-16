@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"github.com/cyber5-io/tainer/pkg/tainer/release"
@@ -35,6 +36,9 @@ var loginItemProbe = func(context.Context) (status string, installed bool, err e
 // checkLoginItem reports whether Tainer Menu opens at login.
 func (d *run) checkLoginItem(ctx context.Context) {
 	if !loginItemApplies {
+		if runtime.GOOS == "linux" {
+			d.checkMenuLinux(ctx, realLinuxMenuEnv())
+		}
 		return
 	}
 	d.start(loginItemCheck)
