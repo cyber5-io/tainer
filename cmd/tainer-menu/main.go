@@ -130,7 +130,8 @@ func (a *app) onEvent(e Event) {
 }
 
 func podFromData(p PodData) podInfo {
-	return podInfo{Name: p.Name, Domain: p.Domain, Running: p.State == "running"}
+	// A partial pod has containers up, so it counts as running (as on the Mac).
+	return podInfo{Name: p.Name, Domain: p.Domain, Running: p.State == "running" || p.State == "partial"}
 }
 
 // applyEngine derives the app state from the last engine state and pod
