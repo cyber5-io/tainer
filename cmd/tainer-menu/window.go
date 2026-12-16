@@ -9,14 +9,11 @@ import (
 	gioapp "gioui.org/app"
 	"gioui.org/io/system"
 	"gioui.org/op"
-	"gioui.org/unit"
 	"github.com/godbus/dbus/v5"
 )
 
 // The popup is one frameless Gio window, created per open and gone on
 // close; everything it shows lives in the app struct.
-
-const popupWidth = unit.Dp(340)
 
 // A click on the tray icon while the popup is open first steals its
 // focus (closing it), then arrives as a toggle; within this window the
@@ -81,7 +78,7 @@ func invalidatePopup() {
 
 func runPopup(a *app, w *gioapp.Window) {
 	v := newPopupView(a, w, prefersDark())
-	w.Option(gioapp.Title("tainer"), gioapp.Size(popupWidth, 400), gioapp.Decorated(false))
+	w.Option(gioapp.Title("tainer"), gioapp.Size(windowWidth, 400), gioapp.Decorated(false))
 	var ops op.Ops
 	focused := false
 	for {
@@ -104,6 +101,7 @@ func runPopup(a *app, w *gioapp.Window) {
 			}
 		case gioapp.FrameEvent:
 			gtx := gioapp.NewContext(&ops, e)
+			gtx.Metric = scaledMetric(gtx.Metric)
 			v.layout(gtx)
 			e.Frame(gtx.Ops)
 			if takeClose(w) {

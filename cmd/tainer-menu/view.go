@@ -13,7 +13,6 @@ import (
 	"fyne.io/systray"
 	gioapp "gioui.org/app"
 	"gioui.org/font"
-	"gioui.org/font/gofont"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
@@ -21,7 +20,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
-	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -198,7 +196,8 @@ type popupView struct {
 
 func newPopupView(a *app, w *gioapp.Window, dark bool) *popupView {
 	th := material.NewTheme()
-	th.Shaper = text.NewShaper(text.WithCollection(gofont.Collection()))
+	th.Shaper = popupShaper()
+	th.Face = popupFace
 	v := &popupView{a: a, w: w, th: th, pal: lightPalette, rows: map[string]*rowWidgets{}}
 	v.tainer, v.cyber5 = decodeLogo(logoTainerLight), decodeLogo(logoCyber5Light)
 	if dark {
@@ -263,9 +262,9 @@ func (v *popupView) layout(gtx layout.Context) {
 		)
 	})
 	// Fit the window to its content; the list scrolls past visibleRows.
-	if h := unit.Dp(math.Ceil(float64(dims.Size.Y) / float64(gtx.Metric.PxPerDp))); h != v.height {
+	if h := windowDp(dims.Size.Y, gtx.Metric); h != v.height {
 		v.height = h
-		v.w.Option(gioapp.Size(popupWidth, h))
+		v.w.Option(gioapp.Size(windowWidth, h))
 	}
 }
 
@@ -340,7 +339,7 @@ func (v *popupView) row(name string) *rowWidgets {
 }
 
 func (v *popupView) label(gtx layout.Context, txt string, size unit.Sp, weight font.Weight, c color.NRGBA) layout.Dimensions {
-	l := material.Label(v.th, size, txt)
+	l := material.Label(v.th, crispSp(gtx.Metric, size), txt)
 	l.Font.Weight = weight
 	l.Color = c
 	l.MaxLines = 1
@@ -372,23 +371,34 @@ func logo(gtx layout.Context, src paint.ImageOp) layout.Dimensions {
 	return widget.Image{Src: src, Scale: 0.5}.Layout(gtx)
 }
 
+// brandHeader is the logo (a link), the version chip, and between them the
+// handle that drags the window, reaching up and down into the padding.
 func (v *popupView) brandHeader(gtx layout.Context, vs viewState) layout.Dimensions {
-	return layout.Inset{Left: 14, Right: 14, Top: 8, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	const top, bottom = 8, 10
+	return layout.Inset{Left: 14, Right: 14, Top: top, Bottom: bottom}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		// Flex lays the rigid children out first, so the row's height is
+		// known by the time the gap between them is laid out.
+		rowH := 0
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				dims := v.header.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return logo(gtx, v.tainer) })
 				pointerCursor(gtx, dims.Size)
+				rowH = max(rowH, dims.Size.Y)
 				return dims
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: image.Point{X: gtx.Constraints.Min.X}}
+				size := image.Pt(gtx.Constraints.Min.X, rowH)
+				moveArea(gtx, image.Rect(0, -gtx.Dp(top), size.X, size.Y+gtx.Dp(bottom)))
+				return layout.Dimensions{Size: size}
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Background{}.Layout(gtx, capsule(v.pal.chipFill), func(gtx layout.Context) layout.Dimensions {
+				dims := layout.Background{}.Layout(gtx, capsule(v.pal.chipFill), func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 8, Right: 8, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return v.label(gtx, vs.Version, 10.5, font.SemiBold, v.pal.chipText)
 					})
 				})
+				rowH = max(rowH, dims.Size.Y)
+				return dims
 			}),
 		)
 	})
@@ -491,7 +501,7 @@ func (v *popupView) updateRows(gtx layout.Context, vs viewState) layout.Dimensio
 		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 14, Right: 14, Top: 6, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := material.Label(v.th, 12.5, vs.Confirm)
+					l := material.Label(v.th, crispSp(gtx.Metric, 12.5), vs.Confirm)
 					l.Font.Weight = font.SemiBold
 					l.Color = v.pal.text
 					return l.Layout(gtx)
@@ -563,7 +573,7 @@ func (v *popupView) podRowContent(gtx layout.Context, r podRow, rw *rowWidgets) 
 		}),
 		layout.Rigid(layout.Spacer{Width: 10}.Layout),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := material.Label(v.th, 12.5, r.Title)
+			l := material.Label(v.th, crispSp(gtx.Metric, 12.5), r.Title)
 			l.Font.Weight = font.SemiBold
 			l.Color = titleColor
 			l.MaxLines = 1

@@ -149,6 +149,7 @@ func onReady(ctx context.Context) {
 	}()
 
 	go startTrayHeal()
+	warmFonts()
 
 	go func() {
 		_ = runWatch(ctx, tainerCLI, a.onEvent)
