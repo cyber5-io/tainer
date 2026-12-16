@@ -2,7 +2,12 @@
 
 package systray
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/godbus/dbus/v5/prop"
+)
 
 func TestActivateInvokesTappedHandler(t *testing.T) {
 	defer func() { tappedLeft = nil }()
@@ -35,5 +40,38 @@ func TestItemIsMenuFalseOnlyWhenHandlerSet(t *testing.T) {
 	SetOnTapped(func() {})
 	if isMenu() {
 		t.Fatal("ItemIsMenu should be false once a handler is set")
+	}
+}
+
+// The app sets its click handler once the item may already be on the bus;
+// the live property has to follow, or hosts keep treating the icon as a
+// menu and never call Activate.
+func TestItemIsMenuFollowsAHandlerSetAfterStart(t *testing.T) {
+	conn, err := dbus.ConnectSessionBus()
+	if err != nil {
+		t.Skip("no session bus:", err)
+	}
+	defer conn.Close()
+	props, err := prop.Export(conn, "/StatusNotifierItemTest", (&tray{}).createPropSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance.lock.Lock()
+	instance.props = props
+	instance.lock.Unlock()
+	defer func() {
+		tappedLeft = nil
+		instance.lock.Lock()
+		instance.props = nil
+		instance.lock.Unlock()
+	}()
+
+	isMenu := func() bool { return props.GetMust("org.kde.StatusNotifierItem", "ItemIsMenu").(bool) }
+	if !isMenu() {
+		t.Fatal("ItemIsMenu should start true with no handler")
+	}
+	SetOnTapped(func() {})
+	if isMenu() {
+		t.Fatal("ItemIsMenu still true after a handler was set on the live item")
 	}
 }

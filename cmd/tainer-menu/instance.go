@@ -40,8 +40,8 @@ func firstInstance(b instanceBus) bool {
 	return false
 }
 
-// openRequests carries a later launch's ask to the running menu; asks
-// that arrive before the last was served fold into it.
+// openRequests carries a tray click or a later launch's ask to the running
+// menu; asks that arrive before the last was served fold into it.
 var openRequests = make(chan struct{}, 1)
 
 func requestOpen() {

@@ -159,12 +159,18 @@ func Quit() {
 	quitOnce.Do(quit)
 }
 
+// handlersChanged lets a platform update what it has already published
+// about the click handlers (tainer fork: Linux's ItemIsMenu).
+var handlersChanged = func() {}
+
 func SetOnTapped(f func()) {
 	tappedLeft = f
+	handlersChanged()
 }
 
 func SetOnSecondaryTapped(f func()) {
 	tappedRight = f
+	handlersChanged()
 }
 
 // AddMenuItem adds a menu item with the designated title and tooltip.

@@ -109,6 +109,10 @@ func main() {
 	if !firstInstance(instance) {
 		return
 	}
+	// Set before Run, so the item goes on the bus already saying it is
+	// not a menu: hosts then send a left click to Activate. A tap before
+	// onReady waits in openRequests.
+	systray.SetOnTapped(requestOpen)
 	ctx, cancel := context.WithCancel(context.Background())
 	systray.Run(func() { onReady(ctx) }, cancel)
 	// give runWatch's cancel path a moment to reap the watch child.
@@ -120,7 +124,6 @@ func onReady(ctx context.Context) {
 	a.setBarIcon(a.icons.idle, a.icons.idleTemplate)
 	systray.SetTooltip("tainer")
 
-	systray.SetOnTapped(func() { openPopup(a) })
 	open := systray.AddMenuItem("Open tainer", "")
 	doctor := systray.AddMenuItem("Run Doctor — check & heal", "")
 	quit := systray.AddMenuItem("Quit Tainer Menu", "")

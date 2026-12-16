@@ -294,6 +294,24 @@ func stayRegistered() {
 	followWatcher(sc, quitChan, func() { register() })
 }
 
+func init() { handlersChanged = refreshItemIsMenu }
+
+// itemIsMenu: with no click handler the host should open the menu itself.
+func itemIsMenu() bool { return tappedLeft == nil && tappedRight == nil }
+
+// refreshItemIsMenu republishes ItemIsMenu (tainer fork). Upstream fixed it
+// when the properties were built, so a handler set after that left hosts
+// treating the item as menu-only: they never called Activate.
+func refreshItemIsMenu() {
+	instance.lock.Lock()
+	props := instance.props
+	instance.lock.Unlock()
+	if props == nil {
+		return
+	}
+	props.SetMust("org.kde.StatusNotifierItem", "ItemIsMenu", itemIsMenu())
+}
+
 // tray is a basic type that handles the dbus functionality
 type tray struct {
 	// the DBus connection that we will use
@@ -363,7 +381,7 @@ func (t *tray) createPropSpec() map[string]map[string]*prop.Prop {
 				Callback: nil,
 			},
 			"ItemIsMenu": {
-				Value:    tappedLeft == nil && tappedRight == nil,
+				Value:    itemIsMenu(),
 				Writable: false,
 				Emit:     prop.EmitTrue,
 				Callback: nil,
