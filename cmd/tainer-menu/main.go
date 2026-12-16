@@ -106,6 +106,9 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	if !firstInstance(instance) {
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	systray.Run(func() { onReady(ctx) }, cancel)
 	// give runWatch's cancel path a moment to reap the watch child.
@@ -134,6 +137,11 @@ func onReady(ctx context.Context) {
 	go func() {
 		<-quit.ClickedCh
 		systray.Quit()
+	}()
+	go func() {
+		for range openRequests {
+			openPopup(a)
+		}
 	}()
 
 	go startTrayHeal()

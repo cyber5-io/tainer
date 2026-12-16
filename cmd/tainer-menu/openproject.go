@@ -207,10 +207,15 @@ func firstErrorLine(stderr string, stdout []string, status int) string {
 type portalPicker struct{}
 
 func (portalPicker) pickFolder(ctx context.Context) (string, error) {
-	conn, err := dbus.SessionBus()
+	// A connection of its own: godbus delivers every signal on a connection
+	// to every listener on it, so the portal's reply on the shared session
+	// bus would also reach the tray's watcher loop. Keeping the picker apart
+	// means neither side ever sees the other's traffic.
+	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
 		return "", err
 	}
+	defer conn.Close()
 	names := conn.Names()
 	if len(names) == 0 {
 		return "", errors.New("no session bus name")

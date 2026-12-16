@@ -291,23 +291,7 @@ func stayRegistered() {
 	sc := make(chan *dbus.Signal, 10)
 	conn.Signal(sc)
 
-	for {
-		select {
-		case sig := <-sc:
-			if sig == nil {
-				return // We get a nil signal when closing the window.
-			} else if len(sig.Body) < 3 {
-				return // malformed signal?
-			}
-
-			// sig.Body has the args, which are [name old_owner new_owner]
-			if s, ok := sig.Body[2].(string); ok && s != "" {
-				register()
-			}
-		case <-quitChan:
-			return
-		}
-	}
+	followWatcher(sc, quitChan, func() { register() })
 }
 
 // tray is a basic type that handles the dbus functionality
