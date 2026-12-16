@@ -228,8 +228,11 @@ const iconW, iconH = 44, 36
 // the spinner pulse the equals bars; markAlpha dims the whole mark.
 func drawMark(c *icanvas, markAlpha, topBar, botBar float64, bracketCol1, bracketCol2, barCol color.RGBA) {
 	// fit 100x80 into 44x36 with 2px margin → scale 0.4
-	s := 0.4
-	ox, oy := 2.0, 2.0
+	drawMarkAt(c, 0.4, 2, 2, markAlpha, topBar, botBar, bracketCol1, bracketCol2, barCol)
+}
+
+// drawMarkAt draws the mark's 100x80 viewBox at scale s, offset (ox, oy).
+func drawMarkAt(c *icanvas, s, ox, oy, markAlpha, topBar, botBar float64, bracketCol1, bracketCol2, barCol color.RGBA) {
 	// tinted panels (very light — read as depth at small size)
 	panel := 0.10 * markAlpha
 	c.roundedRect(ox+4*s, oy+6*s, 32*s, 68*s, 5*s, bracketCol1, panel)
@@ -317,14 +320,18 @@ func haloOf(c *icanvas, blur int, strength float64) *icanvas {
 	return h
 }
 
+// trayIcon is one state of the tray icon, at every size it is drawn in;
+// the tray host picks the closest.
+type trayIcon [][]byte
+
 // iconStates builds every state the menu app needs. template marks
 // icons that should go through SetTemplateIcon so macOS tints them
 // to match the bar.
 type iconSet struct {
-	active   []byte
-	idle     []byte
-	failed   []byte
-	recover_ [][]byte // spinner frames
+	active   trayIcon
+	idle     trayIcon
+	failed   trayIcon
+	recover_ []trayIcon // spinner frames
 
 	activeTemplate  bool
 	idleTemplate    bool
@@ -348,11 +355,11 @@ var spinnerSteps = []struct{ top, bot float64 }{
 func buildIconsStyle(style string) iconSet {
 	var set iconSet
 	colored := func(f func(markAlpha, topBar, botBar float64, b1, b2, bar color.RGBA, redX bool) []byte) {
-		set.active = f(1.0, 1, 1, iconBlue, iconOrange, iconTeal, false)
-		set.idle = f(0.45, 1, 1, iconBlue, iconOrange, iconTeal, false)
-		set.failed = f(0.55, 0, 0, iconGrey, iconGrey, iconGrey, true)
+		set.active = trayIcon{f(1.0, 1, 1, iconBlue, iconOrange, iconTeal, false)}
+		set.idle = trayIcon{f(0.45, 1, 1, iconBlue, iconOrange, iconTeal, false)}
+		set.failed = trayIcon{f(0.55, 0, 0, iconGrey, iconGrey, iconGrey, true)}
 		for _, st := range spinnerSteps {
-			set.recover_ = append(set.recover_, f(0.6, st.top, st.bot, iconBlue, iconOrange, iconTeal, false))
+			set.recover_ = append(set.recover_, trayIcon{f(0.6, st.top, st.bot, iconBlue, iconOrange, iconTeal, false)})
 		}
 	}
 	switch style {
@@ -362,17 +369,17 @@ func buildIconsStyle(style string) iconSet {
 		colored(renderIconPlate)
 	case "hybrid":
 		colored(renderIcon)
-		set.active = markPNG
-		set.idle = scaleAlpha(markPNG, 0.5)
+		set.active = trayIcon{markPNG}
+		set.idle = trayIcon{scaleAlpha(markPNG, 0.5)}
 		set.activeTemplate, set.idleTemplate = true, true
 	default: // "" or "template" — the designer's crisp mark, system-tinted
 		// like every other menu-bar extra; state shown via opacity.
-		set.active = markPNG                  // pods running: full
-		set.idle = scaleAlpha(markPNG, 0.5)   // healthy, nothing running: dim
-		set.failed = scaleAlpha(markPNG, 0.4) // self-healing failed: faint
+		set.active = trayIcon{markPNG}                  // pods running: full
+		set.idle = trayIcon{scaleAlpha(markPNG, 0.5)}   // healthy, nothing running: dim
+		set.failed = trayIcon{scaleAlpha(markPNG, 0.4)} // self-healing failed: faint
 		pulses := []float64{1.0, 0.75, 0.5, 0.3, 0.5, 0.75}
 		for _, a := range pulses {
-			set.recover_ = append(set.recover_, scaleAlpha(markPNG, a)) // recovering: pulse
+			set.recover_ = append(set.recover_, trayIcon{scaleAlpha(markPNG, a)}) // recovering: pulse
 		}
 		set.activeTemplate, set.idleTemplate = true, true
 		set.failedTemplate, set.spinnerTemplate = true, true
@@ -400,4 +407,56 @@ func renderDot(col color.RGBA) []byte {
 	c.stroke([][2]float64{{sz / 2, sz / 2}, {sz / 2, sz / 2}}, 14, col, 1)
 	sh := shadowOf(c, 1, 1, 0.3)
 	return c.under(sh).encodePNG()
+}
+
+// ---------------------------------------------------------------------------
+// Linux tray icons
+// ---------------------------------------------------------------------------
+
+// linuxTraySizes: 22 and 24 for 1x panels, 32 for KDE, 44 and 48 for 2x.
+var linuxTraySizes = []int{22, 24, 32, 44, 48}
+
+// buildTrayIcons picks the icon set for the platform. Linux has no
+// template tinting, so a black silhouette would vanish on a dark panel;
+// it gets the colour mark on a square canvas instead.
+func buildTrayIcons(goos, style string) iconSet {
+	if goos == "linux" {
+		return buildLinuxIcons()
+	}
+	return buildIconsStyle(style)
+}
+
+// buildLinuxIcons: active is the full-colour mark, idle the same mark
+// dimmed, recovering pulses the bars, failed is grey brackets with a red ✗.
+func buildLinuxIcons() iconSet {
+	at := func(markAlpha, topBar, botBar float64, b1, b2, bar color.RGBA, redX bool) trayIcon {
+		var icon trayIcon
+		for _, size := range linuxTraySizes {
+			icon = append(icon, renderSquareIcon(size, markAlpha, topBar, botBar, b1, b2, bar, redX))
+		}
+		return icon
+	}
+	var set iconSet
+	set.active = at(1.0, 1, 1, iconBlue, iconOrange, iconTeal, false)
+	set.idle = at(0.6, 1, 1, iconBlue, iconOrange, iconTeal, false)
+	set.failed = at(0.7, 0, 0, iconGrey, iconGrey, iconGrey, true)
+	for _, st := range spinnerSteps {
+		set.recover_ = append(set.recover_, at(0.8, st.top, st.bot, iconBlue, iconOrange, iconTeal, false))
+	}
+	return set
+}
+
+// renderSquareIcon fits the mark's 100x80 viewBox into a size x size
+// canvas, centred, with a margin of a twelfth of the size.
+func renderSquareIcon(size int, markAlpha, topBar, botBar float64, b1, b2, bar color.RGBA, redX bool) []byte {
+	c := newIcanvas(size, size)
+	margin := float64(size) / 12
+	s := (float64(size) - 2*margin) / 100
+	ox, oy := margin, (float64(size)-80*s)/2
+	drawMarkAt(c, s, ox, oy, markAlpha, topBar, botBar, b1, b2, bar)
+	if redX {
+		c.stroke([][2]float64{{ox + 36*s, oy + 26*s}, {ox + 64*s, oy + 54*s}}, 10*s, iconRed, 1)
+		c.stroke([][2]float64{{ox + 64*s, oy + 26*s}, {ox + 36*s, oy + 54*s}}, 10*s, iconRed, 1)
+	}
+	return c.encodePNG()
 }

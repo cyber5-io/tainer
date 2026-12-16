@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 
@@ -120,7 +121,7 @@ func main() {
 }
 
 func onReady(ctx context.Context) {
-	a := &app{icons: buildIconsStyle(os.Getenv("TAINER_MENU_ICON")), ctx: ctx, cli: tainerCLI}
+	a := &app{icons: buildTrayIcons(runtime.GOOS, os.Getenv("TAINER_MENU_ICON")), ctx: ctx, cli: tainerCLI}
 	a.setBarIcon(a.icons.idle, a.icons.idleTemplate)
 	systray.SetTooltip("tainer")
 
@@ -159,11 +160,11 @@ func onReady(ctx context.Context) {
 	go a.runResume()
 }
 
-func (a *app) setBarIcon(b []byte, template bool) {
+func (a *app) setBarIcon(icon trayIcon, template bool) {
 	if template {
-		systray.SetTemplateIcon(b, b)
+		systray.SetTemplateIcon(icon[0], icon[0])
 	} else {
-		systray.SetIcon(b)
+		setTrayIcon(icon)
 	}
 }
 

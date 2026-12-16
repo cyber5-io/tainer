@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
 	_ "image/png" // used only here
 	"log"
 	"os"
@@ -49,8 +50,27 @@ func SetTemplateIcon(templateIconBytes []byte, regularIconBytes []byte) {
 // iconBytes should be the content of .ico for windows and .ico/.jpg/.png
 // for other platforms.
 func SetIcon(iconBytes []byte) {
+	setPixmaps(iconBytes, []PX{convertToPixels(iconBytes)})
+}
+
+// SetIconSizes sets the systray icon from the same image at several sizes
+// (tainer fork); the host picks the one closest to what it draws, instead
+// of scaling a single bitmap.
+func SetIconSizes(icons ...[]byte) {
+	if len(icons) == 0 {
+		return
+	}
+	pxs := make([]PX, 0, len(icons))
+	for _, b := range icons {
+		pxs = append(pxs, convertToPixels(b))
+	}
+	setPixmaps(icons[0], pxs)
+}
+
+func setPixmaps(iconBytes []byte, pxs []PX) {
 	instance.lock.Lock()
 	instance.iconData = iconBytes
+	instance.iconPixmaps = pxs
 	props := instance.props
 	conn := instance.conn
 	defer instance.lock.Unlock()
@@ -59,8 +79,7 @@ func SetIcon(iconBytes []byte) {
 		return
 	}
 
-	props.SetMust("org.kde.StatusNotifierItem", "IconPixmap",
-		[]PX{convertToPixels(iconBytes)})
+	props.SetMust("org.kde.StatusNotifierItem", "IconPixmap", pxs)
 	if conn == nil {
 		return
 	}
@@ -319,6 +338,9 @@ type tray struct {
 
 	// icon data for the main systray icon
 	iconData []byte
+	// iconPixmaps is what IconPixmap publishes: iconData, or every size
+	// given to SetIconSizes
+	iconPixmaps []PX
 	// title and tooltip state
 	title, tooltipTitle string
 
@@ -327,6 +349,14 @@ type tray struct {
 	menuLock         sync.RWMutex
 	props, menuProps *prop.Properties
 	menuVersion      uint32
+}
+
+// pixmaps is the IconPixmap value. Caller holds t.lock.
+func (t *tray) pixmaps() []PX {
+	if len(t.iconPixmaps) > 0 {
+		return t.iconPixmaps
+	}
+	return []PX{convertToPixels(t.iconData)}
 }
 
 func (t *tray) createPropSpec() map[string]map[string]*prop.Prop {
@@ -369,7 +399,7 @@ func (t *tray) createPropSpec() map[string]map[string]*prop.Prop {
 				Callback: nil,
 			},
 			"IconPixmap": {
-				Value:    []PX{convertToPixels(t.iconData)},
+				Value:    t.pixmaps(),
 				Writable: true,
 				Emit:     prop.EmitTrue,
 				Callback: nil,
@@ -439,11 +469,13 @@ func argbForImage(img image.Image) []byte {
 	i := 0
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
-			r, g, b, a := img.At(x, y).RGBA()
-			data[i] = byte(a)
-			data[i+1] = byte(r)
-			data[i+2] = byte(g)
-			data[i+3] = byte(b)
+			// Straight alpha (tainer fork): RGBA() is premultiplied, which
+			// hosts would dim a second time on every translucent pixel.
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			data[i] = c.A
+			data[i+1] = c.R
+			data[i+2] = c.G
+			data[i+3] = c.B
 			i += 4
 		}
 	}
