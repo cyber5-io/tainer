@@ -19,7 +19,8 @@
     file_info:
       mode: 0644
 # Only graphical sessions run the menu, so these are recommended, not required:
-# a headless server never pulls X11 in.
+# a headless server never pulls X11 in. libgles2 and libvulkan1 are loaded at
+# runtime by Gio (dlopen), so they are absent from the binary's NEEDED list on purpose.
 recommends:
   - libegl1
   - libgles2

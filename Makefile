@@ -478,12 +478,14 @@ linux-dist:
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -ldflags '$(LDFLAGS)' -o $(LINUX_STAGE)/tainer ./cmd/tainer; \
 		( cd $(CYBERSTACK_REPO) && GOOS=linux GOARCH=$$arch go build -tags containers_image_openpgp -o $(CURDIR)/$(LINUX_STAGE)/cyberstackd ./cmd/cyberstackd ); \
 		test -s $(LINUX_STAGE)/cyberstackd || { echo "linux-dist: cyberstackd build for $$arch produced no binary" >&2; exit 1; }; \
+		awk '/^[a-z]/{k=$$1} END{exit k!="contents:"}' packaging/linux/nfpm.yaml || { echo "linux-dist: contents: must stay last in nfpm.yaml" >&2; exit 1; }; \
 		cp packaging/linux/nfpm.yaml $(BUILD_DIR)/nfpm-$$arch.yaml; \
 		if [ -f $(LINUX_STAGE)/tainer-menu ]; then cat packaging/linux/nfpm-menu.yaml.in >> $(BUILD_DIR)/nfpm-$$arch.yaml; fi; \
 		ARCH=$$arch VERSION=$(VERSION) \
 			go run github.com/goreleaser/nfpm/v2/cmd/nfpm@$(NFPM_VERSION) package \
 			--packager deb --config $(BUILD_DIR)/nfpm-$$arch.yaml \
 			--target $(BUILD_DIR)/tainer_$(VERSION)_$$arch.deb; \
+		if [ -f $(LINUX_STAGE)/tainer-menu ]; then ar p $(BUILD_DIR)/tainer_$(VERSION)_$$arch.deb data.tar.gz | tar tz | grep -q /opt/tainer/bin/tainer-menu || { echo "linux-dist: the $$arch deb is missing the menu app" >&2; exit 1; }; fi; \
 	done
 	@ls -l $(BUILD_DIR)/tainer_$(VERSION)_*.deb
 
