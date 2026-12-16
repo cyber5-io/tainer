@@ -175,7 +175,7 @@ Fresh deb staged at ~/tainer_1.6.8_amd64.deb on the laptop. Install with `sudo a
 
 Known deviations, by design: the pod list scrolls instead of paging; the tainer release row is a passive "update from your package manager" note (no Linux self-update yet); no "Restarting N pods…" resume header (its file is written only by the macOS self-update); the popup is compositor-placed on Wayland (no tray anchoring); the arm64 deb ships without the menu app until an arm64 build host exists; the menu binary needs Ubuntu 26.04-era glibc (built there — container build on an older base is the recorded fix).
 
-- [ ] Install the deb; `tainer doctor` shows the menu-app card (`login item` check) and the stack comes up.
+- [ ] Install the deb; `tainer doctor` shows the menu-app card (`login item` check) and the stack comes up. NOTE: the card hides itself outside a graphical session, so run doctor from a terminal in the desktop session — over plain ssh it won't appear (prefix `XDG_SESSION_TYPE=wayland` to force it there).
 - [ ] With ubuntu-appindicators disabled (`gnome-extensions disable ubuntu-appindicators@ubuntu.com`): launch tainer-menu in the session — it enables the extension once, posts "tainer turned on the system tray so its icon has a home", and the icon appears. Disable it again, relaunch: it does NOT re-enable (marker respected); doctor warns and `tainer doctor --fix` turns it back on and clears the marker.
 - [ ] Icon states: dimmed (healthy, nothing running), full colour (pods running), pulsing (stop cyberstack.service briefly), red ✗ (leave it down over a minute). Restore.
 - [ ] Left click opens the popup; right click shows Open tainer / Run Doctor — check & heal / Quit Tainer Menu.
