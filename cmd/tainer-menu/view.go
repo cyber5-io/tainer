@@ -371,34 +371,23 @@ func logo(gtx layout.Context, src paint.ImageOp) layout.Dimensions {
 	return widget.Image{Src: src, Scale: 0.5}.Layout(gtx)
 }
 
-// brandHeader is the logo (a link), the version chip, and between them the
-// handle that drags the window, reaching up and down into the padding.
 func (v *popupView) brandHeader(gtx layout.Context, vs viewState) layout.Dimensions {
-	const top, bottom = 8, 10
-	return layout.Inset{Left: 14, Right: 14, Top: top, Bottom: bottom}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		// Flex lays the rigid children out first, so the row's height is
-		// known by the time the gap between them is laid out.
-		rowH := 0
+	return layout.Inset{Left: 14, Right: 14, Top: 8, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				dims := v.header.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return logo(gtx, v.tainer) })
 				pointerCursor(gtx, dims.Size)
-				rowH = max(rowH, dims.Size.Y)
 				return dims
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				size := image.Pt(gtx.Constraints.Min.X, rowH)
-				moveArea(gtx, image.Rect(0, -gtx.Dp(top), size.X, size.Y+gtx.Dp(bottom)))
-				return layout.Dimensions{Size: size}
+				return layout.Dimensions{Size: image.Point{X: gtx.Constraints.Min.X}}
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				dims := layout.Background{}.Layout(gtx, capsule(v.pal.chipFill), func(gtx layout.Context) layout.Dimensions {
+				return layout.Background{}.Layout(gtx, capsule(v.pal.chipFill), func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 8, Right: 8, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return v.label(gtx, vs.Version, 10.5, font.SemiBold, v.pal.chipText)
 					})
 				})
-				rowH = max(rowH, dims.Size.Y)
-				return dims
 			}),
 		)
 	})

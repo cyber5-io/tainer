@@ -4,7 +4,6 @@ package main
 
 import (
 	"sync"
-	"time"
 
 	gioapp "gioui.org/app"
 	"gioui.org/io/system"
@@ -12,13 +11,13 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// The popup is one frameless Gio window, created per open and gone on
-// close; everything it shows lives in the app struct.
-
-// A click on the tray icon while the popup is open first steals its
-// focus (closing it), then arrives as a toggle; within this window the
-// toggle is that same click and must not reopen it.
-const reopenGuard = 400 * time.Millisecond
+// On Linux the menu is a regular window with the desktop's title bar,
+// created per open and gone on close; everything it shows lives in the
+// app struct. It stays open until it is closed (title bar, Esc, or the
+// tray icon again). Not a popover like the Mac's: Wayland doesn't let a
+// window place itself next to the tray, so a frameless "popup" landed
+// wherever the compositor put it; Leni ruled a normal window over a fake
+// popover (2026-12-16).
 
 // popup.w is touched from other goroutines only through Invalidate, the
 // one Window method Gio makes safe for that; a close asked from the tray
@@ -26,7 +25,6 @@ const reopenGuard = 400 * time.Millisecond
 var popup struct {
 	mu        sync.Mutex
 	w         *gioapp.Window
-	closedAt  time.Time
 	wantClose bool
 }
 
@@ -38,7 +36,7 @@ func init() {
 func togglePopup(a *app) {
 	popup.mu.Lock()
 	w := popup.w
-	if w == nil && time.Since(popup.closedAt) >= reopenGuard {
+	if w == nil {
 		w = new(gioapp.Window)
 		popup.w = w
 		popup.wantClose = false
@@ -78,9 +76,8 @@ func invalidatePopup() {
 
 func runPopup(a *app, w *gioapp.Window) {
 	v := newPopupView(a, w, prefersDark())
-	w.Option(gioapp.Title("tainer"), gioapp.Size(windowWidth, 400), gioapp.Decorated(false))
+	w.Option(gioapp.Title("tainer menu"), gioapp.Size(windowWidth, 400), gioapp.Decorated(true))
 	var ops op.Ops
-	focused := false
 	for {
 		switch e := w.Event().(type) {
 		case gioapp.DestroyEvent:
@@ -89,16 +86,9 @@ func runPopup(a *app, w *gioapp.Window) {
 			popup.mu.Lock()
 			if popup.w == w {
 				popup.w = nil
-				popup.closedAt = time.Now()
 			}
 			popup.mu.Unlock()
 			return
-		case gioapp.ConfigEvent:
-			if e.Config.Focused {
-				focused = true
-			} else if focused {
-				w.Perform(system.ActionClose)
-			}
 		case gioapp.FrameEvent:
 			gtx := gioapp.NewContext(&ops, e)
 			gtx.Metric = scaledMetric(gtx.Metric)
