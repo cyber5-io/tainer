@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"sync"
 	"time"
 
@@ -14,6 +15,9 @@ import (
 )
 
 var version = "dev"
+
+// openPopup shows tainer's own window; the popup task assigns it.
+var openPopup = func() {}
 
 const (
 	spinnerFrame = 160 * time.Millisecond
@@ -57,11 +61,26 @@ func onReady(ctx context.Context) {
 	a.setBarIcon(a.icons.idle, a.icons.idleTemplate)
 	systray.SetTooltip("tainer")
 
+	systray.SetOnTapped(func() { openPopup() })
+	open := systray.AddMenuItem("Open tainer", "")
+	doctor := systray.AddMenuItem("Run Doctor — check & heal", "")
 	quit := systray.AddMenuItem("Quit tainer menu", "")
+	go func() {
+		for range open.ClickedCh {
+			openPopup()
+		}
+	}()
+	go func() {
+		for range doctor.ClickedCh {
+			runDoctorFix()
+		}
+	}()
 	go func() {
 		<-quit.ClickedCh
 		systray.Quit()
 	}()
+
+	go startTrayHeal()
 
 	go func() {
 		_ = runWatch(ctx, tainerCLI, a.onEvent)
@@ -169,4 +188,13 @@ func (a *app) setState(s appState) {
 			}
 		}()
 	}
+}
+
+// runDoctorFix fires the installed tainer doctor and lets it work on its own.
+func runDoctorFix() {
+	cmd := exec.Command(tainerCLI, "doctor", "--fix", "--json")
+	if err := cmd.Start(); err != nil {
+		return
+	}
+	go func() { _ = cmd.Wait() }()
 }
