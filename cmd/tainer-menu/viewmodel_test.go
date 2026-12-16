@@ -216,3 +216,12 @@ func TestViewModelLinks(t *testing.T) {
 		t.Errorf("manage escapes the path: %q", got)
 	}
 }
+
+func TestViewModelColorSchemeDefaultsToDark(t *testing.T) {
+	cases := map[any]bool{uint32(1): true, uint32(2): false, uint32(0): true, nil: true, "light": true}
+	for in, want := range cases {
+		if got := schemeIsDark(in); got != want {
+			t.Errorf("%#v: got %v, want %v", in, got, want)
+		}
+	}
+}

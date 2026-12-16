@@ -191,7 +191,7 @@ func TestMenuCopyAvoidsEngineVocabulary(t *testing.T) {
 			t.Errorf("user-visible detail %q mentions the engine", d)
 		}
 	}
-	for _, f := range []string{"main.go", "watchclient.go"} {
+	for _, f := range []string{"main.go", "watchclient.go", "viewmodel.go", "actions.go", "view.go", "window.go"} {
 		src, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

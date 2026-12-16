@@ -244,3 +244,10 @@ func countSegments(line string) []countSegment {
 }
 
 func isDigit(b byte) bool { return b >= '0' && b <= '9' }
+
+// schemeIsDark reads the desktop portal's color-scheme value (1 prefers
+// dark, 2 prefers light, 0 no preference). Anything but light is dark.
+func schemeIsDark(v any) bool {
+	n, ok := v.(uint32)
+	return !ok || n != 2
+}
