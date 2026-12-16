@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strings"
 )
 
 // The popup's view model: a pure derivation of what the window shows from
@@ -31,6 +32,13 @@ type snapshot struct {
 	Listed  []listedProject
 	Busy    map[string]bool
 	Doctor  doctorRun
+
+	TainerUpdate string            // the newer tainer release; "" when none
+	PodUpdates   map[string]string // pod -> the parts with an update
+	Checking     bool
+	CheckOutcome checkOutcome
+	Bulk         bulkRun
+	Confirm      []string // running pods an update asks about; nil when not asking
 }
 
 type pillTone int
@@ -49,6 +57,7 @@ const (
 	actStop
 	actStart
 	actManage
+	actUpdate
 )
 
 func (a podAction) label(pod string) string {
@@ -61,6 +70,8 @@ func (a podAction) label(pod string) string {
 		return "Stop " + pod
 	case actStart:
 		return "Start " + pod
+	case actUpdate:
+		return "Update " + pod
 	default:
 		return "Manage " + pod
 	}
@@ -90,6 +101,26 @@ type podRow struct {
 	Busy    bool
 	Working string // accessible label while busy
 	Actions []podAction
+
+	HasUpdate  bool
+	UpdateHelp string
+	Updating   bool   // the pod "Update all pods" is on now
+	Note       string // shown beside the spinner
+}
+
+type checkRow struct {
+	Title   string
+	Symbol  rowSymbol
+	Busy    bool
+	Enabled bool
+}
+
+type bulkRow struct {
+	Title   string
+	Symbol  rowSymbol
+	Busy    bool
+	Enabled bool
+	Muted   bool
 }
 
 type countSegment struct {
@@ -97,12 +128,14 @@ type countSegment struct {
 	Emphasised bool
 }
 
-type doctorSymbol int
+type rowSymbol int
 
 const (
-	symbolPulse doctorSymbol = iota
+	symbolPulse rowSymbol = iota
 	symbolCheck
 	symbolWarning
+	symbolSync
+	symbolDownload
 )
 
 type outcomeKind int
@@ -130,7 +163,7 @@ type doctorRun struct {
 
 type doctorRow struct {
 	Title   string
-	Symbol  doctorSymbol
+	Symbol  rowSymbol
 	Busy    bool
 	Enabled bool
 }
@@ -144,6 +177,10 @@ type viewState struct {
 	Empty         string // shown instead of rows when there are none
 	DashboardHelp string // why the dashboard button is disabled; "" when enabled
 	Doctor        doctorRow
+	TainerNote    string
+	Check         checkRow
+	Bulk          *bulkRow // nil when hidden
+	Confirm       string   // the restart warning awaiting an answer
 }
 
 func buildView(s snapshot) viewState {
@@ -175,17 +212,33 @@ func buildView(s snapshot) viewState {
 	}
 
 	for _, p := range all {
-		r := podRow{Name: p.Name, Domain: p.Domain, Title: p.Name, Running: p.Running, Busy: s.Busy[p.Name]}
+		r := podRow{Name: p.Name, Domain: p.Domain, Title: p.Name, Running: p.Running}
 		if p.Domain != "" {
 			r.Title = p.Domain
 		}
+		parts, hasUpdate := s.PodUpdates[p.Name]
+		if hasUpdate {
+			r.HasUpdate, r.UpdateHelp = true, "Update available"
+			if parts != "" {
+				r.UpdateHelp += ": " + parts
+			}
+		}
+		r.Updating = s.Bulk.Current == p.Name
+		r.Busy = s.Busy[p.Name] || r.Updating
 		switch {
 		case r.Busy:
 			r.Working = "Working on " + p.Name
+			if r.Updating {
+				r.Note = "updating…"
+			}
 		case p.Running:
 			r.Actions = []podAction{actOpen, actRestart, actStop, actManage}
 		default:
 			r.Actions = []podAction{actStart, actManage}
+		}
+		// Pod updates wait while "Update all pods" runs.
+		if !r.Busy && hasUpdate && !s.Bulk.Running {
+			r.Actions = append([]podAction{actUpdate}, r.Actions...)
 		}
 		v.Rows = append(v.Rows, r)
 	}
@@ -193,7 +246,56 @@ func buildView(s snapshot) viewState {
 		v.Empty = "No pods yet"
 	}
 	v.Doctor = buildDoctorRow(s.Doctor)
+	if s.TainerUpdate != "" {
+		v.TainerNote = "tainer " + s.TainerUpdate + " is out — update from your package manager"
+	}
+	v.Check = buildCheckRow(s.Checking, s.CheckOutcome)
+	// The bulk row shows while there are 2+ pod updates, and stays through a
+	// run and its outcome even though the run empties the update list.
+	if len(v.Rows) > 0 && (len(s.PodUpdates) >= 2 || s.Bulk.Running || s.Bulk.Outcome != nil) {
+		b := buildBulkRow(s.Bulk)
+		v.Bulk = &b
+	}
+	if s.Confirm != nil {
+		v.Confirm = podsWarning(s.Confirm)
+	}
 	return v
+}
+
+func buildCheckRow(checking bool, o checkOutcome) checkRow {
+	switch {
+	case checking:
+		return checkRow{Title: "Checking for updates…", Symbol: symbolSync, Busy: true}
+	case o == checkUpToDate:
+		return checkRow{Title: "Up to date", Symbol: symbolCheck, Enabled: true}
+	case o == checkCouldNot:
+		return checkRow{Title: "Couldn't check for updates", Symbol: symbolWarning, Enabled: true}
+	}
+	return checkRow{Title: "Check for updates", Symbol: symbolSync, Enabled: true}
+}
+
+func buildBulkRow(b bulkRun) bulkRow {
+	switch {
+	case b.Running:
+		return bulkRow{Title: "Updating all pods…", Symbol: symbolDownload, Busy: true, Muted: true}
+	case b.Outcome == nil:
+		return bulkRow{Title: "Update all pods", Symbol: symbolDownload, Enabled: true}
+	case b.Outcome.Failed == 0:
+		return bulkRow{Title: "All pods updated", Symbol: symbolCheck, Muted: true}
+	}
+	noun := "pods"
+	if b.Outcome.Updated == 1 {
+		noun = "pod"
+	}
+	return bulkRow{Title: fmt.Sprintf("%d %s updated, %d failed", b.Outcome.Updated, noun, b.Outcome.Failed), Symbol: symbolWarning, Muted: true}
+}
+
+// podsWarning is the question before an update restarts running pods.
+func podsWarning(names []string) string {
+	if len(names) == 1 {
+		return names[0] + " restarts while it updates."
+	}
+	return strings.Join(names, ", ") + " restart while they update."
 }
 
 // allPods is the stream's pods plus registered projects the stream has not

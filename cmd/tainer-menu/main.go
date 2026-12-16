@@ -47,11 +47,14 @@ type app struct {
 	ctx   context.Context
 	cli   string
 
+	bg sync.WaitGroup // background update work, so tests can wait it out
+
 	mu          sync.Mutex // guards everything below
 	state       appState
 	engine      EngineData
 	pods        []podInfo
 	listed      []listedProject // every registered project, from `list --json`
+	updates     updateState
 	stopSpinner chan struct{}
 	busy        map[string]bool // pods with an action in flight
 	doctor      doctorRun
@@ -72,6 +75,23 @@ func (a *app) snapshot() snapshot {
 	}
 	for k, v := range a.busy {
 		s.Busy[k] = v
+	}
+	u := a.updates
+	if u.tainer != nil && u.tainer.UpdateAvailable {
+		s.TainerUpdate = u.tainer.Available
+	}
+	s.PodUpdates = make(map[string]string, len(u.pods))
+	for k, v := range u.pods {
+		s.PodUpdates[k] = v
+	}
+	s.Checking, s.CheckOutcome, s.Bulk = u.checking, u.outcome, u.bulk
+	if u.bulk.Outcome != nil {
+		o := *u.bulk.Outcome
+		s.Bulk.Outcome = &o
+	}
+	s.Confirm = append([]string(nil), u.confirm...)
+	if u.confirm == nil {
+		s.Confirm = nil
 	}
 	return s
 }
@@ -113,6 +133,9 @@ func onReady(ctx context.Context) {
 		_ = runWatch(ctx, tainerCLI, a.onEvent)
 	}()
 	go a.runListLoop(ctx)
+	go a.runUpdateLoop(ctx)
+	// Safety net for an update that was interrupted: bring back the pods it stopped.
+	go a.runResume()
 }
 
 func (a *app) setBarIcon(b []byte, template bool) {

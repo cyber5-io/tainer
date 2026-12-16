@@ -237,6 +237,9 @@ func (a *app) perform(act podAction, pod string) {
 	case actManage:
 		openURL(manageURL(pod))
 		return
+	case actUpdate:
+		a.updatePods([]string{pod})
+		return
 	}
 	a.mu.Lock()
 	if a.busy[pod] {

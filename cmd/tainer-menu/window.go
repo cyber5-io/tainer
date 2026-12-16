@@ -87,6 +87,8 @@ func runPopup(a *app, w *gioapp.Window) {
 	for {
 		switch e := w.Event().(type) {
 		case gioapp.DestroyEvent:
+			// Closing the popup on an unanswered restart question is a Cancel.
+			a.answerConfirm(false)
 			popup.mu.Lock()
 			if popup.w == w {
 				popup.w = nil

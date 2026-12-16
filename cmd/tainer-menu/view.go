@@ -129,6 +129,8 @@ var (
 	iconCheck     = mustIcon(icons.ActionCheckCircle)
 	iconWarning   = mustIcon(icons.AlertWarning)
 	iconQuit      = mustIcon(icons.ActionPowerSettingsNew)
+	iconSync      = mustIcon(icons.NotificationSync)
+	iconDownload  = mustIcon(icons.ActionSystemUpdateAlt)
 )
 
 func actionIcon(a podAction) *widget.Icon {
@@ -141,17 +143,23 @@ func actionIcon(a podAction) *widget.Icon {
 		return iconStop
 	case actStart:
 		return iconStart
+	case actUpdate:
+		return iconDownload
 	default:
 		return iconManage
 	}
 }
 
-func doctorIcon(s doctorSymbol) *widget.Icon {
+func symbolIcon(s rowSymbol) *widget.Icon {
 	switch s {
 	case symbolCheck:
 		return iconCheck
 	case symbolWarning:
 		return iconWarning
+	case symbolSync:
+		return iconSync
+	case symbolDownload:
+		return iconDownload
 	default:
 		return iconPulse
 	}
@@ -167,7 +175,7 @@ func decodeLogo(b []byte) paint.ImageOp {
 
 type rowWidgets struct {
 	hover   widget.Clickable
-	buttons [actManage + 1]widget.Clickable
+	buttons [actUpdate + 1]widget.Clickable
 }
 
 type popupView struct {
@@ -179,6 +187,7 @@ type popupView struct {
 	cyber5 paint.ImageOp
 
 	header, footer, newPod, dashboard, doctor, quit widget.Clickable
+	check, bulk, confirmOK, confirmCancel           widget.Clickable
 	list                                            widget.List
 	rows                                            map[string]*rowWidgets
 	height                                          unit.Dp // last height asked of the window
@@ -217,6 +226,11 @@ func (v *popupView) layout(gtx layout.Context) {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.brandHeader(gtx, vs) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.statusHeader(gtx, vs) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.updateRows(gtx, vs) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				c := vs.Check
+				return v.menuItem(gtx, &v.check, symbolIcon(c.Symbol), c.Title, v.pal.menuItemText, font.Medium, c.Busy, c.Enabled)
+			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.divider(gtx, 4) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 14, Right: 14, Top: 8, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -233,7 +247,7 @@ func (v *popupView) layout(gtx layout.Context) {
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				d := vs.Doctor
-				return v.menuItem(gtx, &v.doctor, doctorIcon(d.Symbol), d.Title, v.pal.menuItemText, font.Medium, d.Busy, d.Enabled)
+				return v.menuItem(gtx, &v.doctor, symbolIcon(d.Symbol), d.Title, v.pal.menuItemText, font.Medium, d.Busy, d.Enabled)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return v.menuItem(gtx, &v.quit, iconQuit, "Quit Tainer Menu", v.pal.secondaryText, font.Medium, false, true)
@@ -265,6 +279,22 @@ func (v *popupView) handleClicks(gtx layout.Context, vs viewState) {
 		if vs.DashboardHelp == "" {
 			openURL(linkDashboard)
 		}
+	}
+	for v.check.Clicked(gtx) {
+		if vs.Check.Enabled {
+			go v.a.checkNow()
+		}
+	}
+	for v.bulk.Clicked(gtx) {
+		if vs.Bulk != nil && vs.Bulk.Enabled {
+			v.a.updateAllPods()
+		}
+	}
+	for v.confirmOK.Clicked(gtx) {
+		v.a.answerConfirm(true)
+	}
+	for v.confirmCancel.Clicked(gtx) {
+		v.a.answerConfirm(false)
 	}
 	for v.doctor.Clicked(gtx) {
 		if vs.Doctor.Enabled {
@@ -408,12 +438,82 @@ func (v *popupView) podList(gtx layout.Context, vs viewState) layout.Dimensions 
 			return v.label(gtx, vs.Empty, 12, font.Normal, v.pal.tertiaryText)
 		})
 	}
-	n := min(len(vs.Rows), visibleRows)
-	gtx.Constraints.Max.Y = gtx.Dp(rowHeight) * n
-	gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
-	return material.List(v.th, &v.list).Layout(gtx, len(vs.Rows), func(gtx layout.Context, i int) layout.Dimensions {
-		return v.podRow(gtx, vs.Rows[i])
-	})
+	list := func(gtx layout.Context) layout.Dimensions {
+		n := min(len(vs.Rows), visibleRows)
+		gtx.Constraints.Max.Y = gtx.Dp(rowHeight) * n
+		gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
+		return material.List(v.th, &v.list).Layout(gtx, len(vs.Rows), func(gtx layout.Context, i int) layout.Dimensions {
+			return v.podRow(gtx, vs.Rows[i])
+		})
+	}
+	if vs.Bulk == nil {
+		return list(gtx)
+	}
+	b := *vs.Bulk
+	tint := v.pal.link
+	if b.Muted {
+		tint = v.pal.secondaryText
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(list),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return v.menuItem(gtx, &v.bulk, symbolIcon(b.Symbol), b.Title, tint, font.Medium, b.Busy, b.Enabled)
+			})
+		}),
+	)
+}
+
+// updateRows sit under the status header: the passive note about a newer
+// tainer (it updates with its package), then the restart question while an
+// update waits for an answer.
+func (v *popupView) updateRows(gtx layout.Context, vs viewState) layout.Dimensions {
+	var children []layout.FlexChild
+	if vs.TainerNote != "" {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(8).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return v.iconLine(gtx, iconDownload, vs.TainerNote, 13, font.SemiBold, v.pal.link)
+				})
+			})
+		}))
+	}
+	if vs.Confirm != "" {
+		children = append(children,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: 14, Right: 14, Top: 6, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					l := material.Label(v.th, 12.5, vs.Confirm)
+					l.Font.Weight = font.SemiBold
+					l.Color = v.pal.text
+					return l.Layout(gtx)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return v.menuItem(gtx, &v.confirmOK, iconDownload, "Update", v.pal.link, font.SemiBold, false, true)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return v.menuItem(gtx, &v.confirmCancel, iconQuit, "Cancel", v.pal.secondaryText, font.Medium, false, true)
+			}),
+		)
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+// iconLine is a menu item's icon and title without the button.
+func (v *popupView) iconLine(gtx layout.Context, ic *widget.Icon, title string, size unit.Sp, weight font.Weight,
+	tint color.NRGBA) layout.Dimensions {
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(16), gtx.Dp(16)))
+			return layout.UniformInset(2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return ic.Layout(gtx, tint)
+			})
+		}),
+		layout.Rigid(layout.Spacer{Width: 10}.Layout),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return v.label(gtx, title, size, weight, tint)
+		}),
+	)
 }
 
 func (v *popupView) podRow(gtx layout.Context, r podRow) layout.Dimensions {
@@ -444,6 +544,9 @@ func (v *popupView) podRowContent(gtx layout.Context, r podRow, rw *rowWidgets) 
 	if r.Running {
 		iconColor, titleColor = v.pal.teal, v.pal.text
 	}
+	if r.HasUpdate {
+		titleColor = v.pal.link
+	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(14), gtx.Dp(14)))
@@ -460,6 +563,11 @@ func (v *popupView) podRowContent(gtx layout.Context, r podRow, rw *rowWidgets) 
 		layout.Rigid(layout.Spacer{Width: 4}.Layout),
 	}
 	if r.Busy {
+		if r.Note != "" {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return v.label(gtx, r.Note, 11, font.Normal, v.pal.secondaryText)
+			}))
+		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(24), gtx.Dp(24)))
 			defer clip.Rect{Max: gtx.Constraints.Min}.Push(gtx.Ops).Pop()
@@ -469,22 +577,34 @@ func (v *popupView) podRowContent(gtx layout.Context, r podRow, rw *rowWidgets) 
 	} else {
 		for _, act := range r.Actions {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return v.iconButton(gtx, &rw.buttons[act], actionIcon(act), act.teal())
+				return v.iconButton(gtx, &rw.buttons[act], actionIcon(act), v.actionTint(act))
 			}))
 		}
 	}
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
-func (v *popupView) iconButton(gtx layout.Context, c *widget.Clickable, ic *widget.Icon, teal bool) layout.Dimensions {
+// actionTint is the action icon's fixed colour; transparent for the
+// default icon colours.
+func (v *popupView) actionTint(a podAction) color.NRGBA {
+	switch {
+	case a == actUpdate:
+		return v.pal.link
+	case a.teal():
+		return v.pal.teal
+	}
+	return color.NRGBA{}
+}
+
+func (v *popupView) iconButton(gtx layout.Context, c *widget.Clickable, ic *widget.Icon, fixed color.NRGBA) layout.Dimensions {
 	tint := v.pal.icon
 	bg := color.NRGBA{}
 	if c.Hovered() {
 		tint = v.pal.iconHover
 		bg = alpha(v.pal.hoverFill, 2)
 	}
-	if teal {
-		tint = v.pal.teal
+	if fixed.A != 0 {
+		tint = fixed
 	}
 	gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(24), gtx.Dp(24)))
 	return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

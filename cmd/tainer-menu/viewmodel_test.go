@@ -178,7 +178,7 @@ func TestViewModelDoctorRow(t *testing.T) {
 	cases := []struct {
 		run     doctorRun
 		title   string
-		symbol  doctorSymbol
+		symbol  rowSymbol
 		busy    bool
 		enabled bool
 	}{
@@ -260,5 +260,137 @@ func TestViewModelListedOnlyIsNotEmpty(t *testing.T) {
 	v := buildView(snapshot{Engine: "healthy", Listed: []listedProject{{Name: "blog"}}})
 	if v.Empty != "" || len(v.Rows) != 1 || v.Counts != "0 of 1 pods running" {
 		t.Fatalf("got %+v", v)
+	}
+}
+
+func TestViewModelTainerReleaseIsAPassiveNote(t *testing.T) {
+	if v := buildView(snapshot{Engine: "healthy"}); v.TainerNote != "" {
+		t.Fatalf("no release, no note: %q", v.TainerNote)
+	}
+	v := buildView(snapshot{Engine: "healthy", TainerUpdate: "1.7.0"})
+	if v.TainerNote != "tainer 1.7.0 is out — update from your package manager" {
+		t.Fatalf("got %q", v.TainerNote)
+	}
+}
+
+func TestViewModelCheckRowPerState(t *testing.T) {
+	cases := []struct {
+		name string
+		s    snapshot
+		want checkRow
+	}{
+		{"idle", snapshot{}, checkRow{Title: "Check for updates", Symbol: symbolSync, Enabled: true}},
+		{"checking", snapshot{Checking: true, CheckOutcome: checkUpToDate}, checkRow{Title: "Checking for updates…", Symbol: symbolSync, Busy: true}},
+		{"up to date", snapshot{CheckOutcome: checkUpToDate}, checkRow{Title: "Up to date", Symbol: symbolCheck, Enabled: true}},
+		{"could not check", snapshot{CheckOutcome: checkCouldNot}, checkRow{Title: "Couldn't check for updates", Symbol: symbolWarning, Enabled: true}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := buildView(c.s).Check; got != c.want {
+				t.Fatalf("got %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestViewModelBulkRowVisibility(t *testing.T) {
+	pods := []podInfo{{Name: "a"}, {Name: "b"}, {Name: "c"}}
+	one := map[string]string{"a": ""}
+	two := map[string]string{"a": "", "b": ""}
+	cases := []struct {
+		name string
+		s    snapshot
+		want bool
+	}{
+		{"one pod update", snapshot{Pods: pods, PodUpdates: one}, false},
+		{"two pod updates", snapshot{Pods: pods, PodUpdates: two}, true},
+		{"a run in flight empties the list", snapshot{Pods: pods, Bulk: bulkRun{Running: true, Current: "a"}}, true},
+		{"an outcome on show", snapshot{Pods: pods, Bulk: bulkRun{Outcome: &bulkOutcome{Updated: 2}}}, true},
+		{"no pods to list", snapshot{PodUpdates: two}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := buildView(c.s).Bulk != nil; got != c.want {
+				t.Fatalf("visible %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestViewModelBulkRowPerState(t *testing.T) {
+	pods := []podInfo{{Name: "a"}, {Name: "b"}}
+	two := map[string]string{"a": "", "b": ""}
+	cases := []struct {
+		name string
+		bulk bulkRun
+		want bulkRow
+	}{
+		{"idle", bulkRun{}, bulkRow{Title: "Update all pods", Symbol: symbolDownload, Enabled: true}},
+		{"running", bulkRun{Running: true, Current: "a"}, bulkRow{Title: "Updating all pods…", Symbol: symbolDownload, Busy: true, Muted: true}},
+		{"all updated", bulkRun{Outcome: &bulkOutcome{Updated: 2}}, bulkRow{Title: "All pods updated", Symbol: symbolCheck, Muted: true}},
+		{"some failed", bulkRun{Outcome: &bulkOutcome{Updated: 1, Failed: 1}}, bulkRow{Title: "1 pod updated, 1 failed", Symbol: symbolWarning, Muted: true}},
+		{"plural", bulkRun{Outcome: &bulkOutcome{Updated: 2, Failed: 3}}, bulkRow{Title: "2 pods updated, 3 failed", Symbol: symbolWarning, Muted: true}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := buildView(snapshot{Pods: pods, PodUpdates: two, Bulk: c.bulk}).Bulk
+			if got == nil || *got != c.want {
+				t.Fatalf("got %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestViewModelPodWithAnUpdateLeadsWithIt(t *testing.T) {
+	v := buildView(snapshot{Engine: "healthy",
+		Pods:       []podInfo{{Name: "blog", Running: true}, {Name: "shop"}, {Name: "wiki"}},
+		PodUpdates: map[string]string{"blog": "web, db", "shop": ""},
+	})
+	rows := map[string]podRow{}
+	for _, r := range v.Rows {
+		rows[r.Name] = r
+	}
+	if r := rows["blog"]; !r.HasUpdate || r.UpdateHelp != "Update available: web, db" ||
+		!reflect.DeepEqual(r.Actions, []podAction{actUpdate, actOpen, actRestart, actStop, actManage}) {
+		t.Fatalf("blog: %+v", r)
+	}
+	if r := rows["shop"]; !r.HasUpdate || r.UpdateHelp != "Update available" ||
+		!reflect.DeepEqual(r.Actions, []podAction{actUpdate, actStart, actManage}) {
+		t.Fatalf("shop: %+v", r)
+	}
+	if r := rows["wiki"]; r.HasUpdate || r.UpdateHelp != "" || r.Actions[0] == actUpdate {
+		t.Fatalf("wiki: %+v", r)
+	}
+	if actUpdate.label("blog") != "Update blog" {
+		t.Fatalf("label %q", actUpdate.label("blog"))
+	}
+}
+
+func TestViewModelBulkRunHidesUpdateButtonsAndMarksTheCurrentPod(t *testing.T) {
+	v := buildView(snapshot{Engine: "healthy",
+		Pods:       []podInfo{{Name: "blog"}, {Name: "shop"}},
+		PodUpdates: map[string]string{"shop": ""},
+		Bulk:       bulkRun{Running: true, Current: "blog"},
+	})
+	blog, shop := v.Rows[0], v.Rows[1]
+	if !blog.Updating || !blog.Busy || blog.Note != "updating…" || len(blog.Actions) != 0 || blog.Working != "Working on blog" {
+		t.Fatalf("the pod being updated shows the spinner and note: %+v", blog)
+	}
+	if !reflect.DeepEqual(shop.Actions, []podAction{actStart, actManage}) || shop.Note != "" {
+		t.Fatalf("other pods lose the update button while the run goes: %+v", shop)
+	}
+}
+
+func TestViewModelConfirmAsksAboutRunningPods(t *testing.T) {
+	v := buildView(snapshot{Engine: "healthy", Confirm: []string{"blog"}})
+	if v.Confirm != "blog restarts while it updates." {
+		t.Fatalf("got %q", v.Confirm)
+	}
+	v = buildView(snapshot{Engine: "healthy", Confirm: []string{"blog", "shop"}})
+	if v.Confirm != "blog, shop restart while they update." {
+		t.Fatalf("got %q", v.Confirm)
+	}
+	if v := buildView(snapshot{Engine: "healthy"}); v.Confirm != "" {
+		t.Fatalf("no question, no line: %q", v.Confirm)
 	}
 }
