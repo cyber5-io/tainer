@@ -229,3 +229,36 @@ func TestViewModelColorSchemeIsLightUnlessDarkIsAsked(t *testing.T) {
 		}
 	}
 }
+
+func TestViewModelListedProjectsJoinAsStoppedRows(t *testing.T) {
+	v := buildView(snapshot{
+		Engine: "healthy",
+		Pods:   []podInfo{{Name: "blog", Domain: "blog.tainer.me", Running: true}},
+		Listed: []listedProject{
+			{Name: "blog", Domain: "stale.tainer.me"},
+			{Name: "archive", Domain: "archive.tainer.me"},
+			{Name: "zine"},
+		},
+	})
+	var got []string
+	for _, r := range v.Rows {
+		got = append(got, fmt.Sprintf("%s/%s/%v", r.Name, r.Title, r.Running))
+	}
+	want := []string{"blog/blog.tainer.me/true", "archive/archive.tainer.me/false", "zine/zine/false"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the stream owns live state, listed projects add stopped rows: got %v, want %v", got, want)
+	}
+	if v.Counts != "1 of 3 pods running" {
+		t.Fatalf("counts cover every pod: %q", v.Counts)
+	}
+	if r := v.Rows[1]; !reflect.DeepEqual(r.Actions, []podAction{actStart, actManage}) {
+		t.Fatalf("a listed pod starts and manages: %v", r.Actions)
+	}
+}
+
+func TestViewModelListedOnlyIsNotEmpty(t *testing.T) {
+	v := buildView(snapshot{Engine: "healthy", Listed: []listedProject{{Name: "blog"}}})
+	if v.Empty != "" || len(v.Rows) != 1 || v.Counts != "0 of 1 pods running" {
+		t.Fatalf("got %+v", v)
+	}
+}

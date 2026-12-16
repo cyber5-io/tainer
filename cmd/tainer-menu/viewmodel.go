@@ -28,6 +28,7 @@ type snapshot struct {
 	Version string
 	Engine  string // "" until the first hello; then healthy | recovering | failed
 	Pods    []podInfo
+	Listed  []listedProject
 	Busy    map[string]bool
 	Doctor  doctorRun
 }
@@ -147,8 +148,9 @@ type viewState struct {
 
 func buildView(s snapshot) viewState {
 	v := viewState{Version: s.Version}
+	all := allPods(s.Pods, s.Listed)
 	running := 0
-	for _, p := range s.Pods {
+	for _, p := range all {
 		if p.Running {
 			running++
 		}
@@ -159,10 +161,10 @@ func buildView(s snapshot) viewState {
 		v.DashboardHelp = "tainer is starting up…"
 	case "healthy":
 		v.Pill, v.Tone = "HEALTHY", toneHealthy
-		if len(s.Pods) == 0 {
+		if len(all) == 0 {
 			v.Counts = "No pods yet"
 		} else {
-			v.Counts = fmt.Sprintf("%d of %d pods running", running, len(s.Pods))
+			v.Counts = fmt.Sprintf("%d of %d pods running", running, len(all))
 		}
 	case "failed":
 		v.Pill, v.Tone, v.Counts = "UNREACHABLE", toneUnreachable, "Tainer is not responding"
@@ -172,14 +174,7 @@ func buildView(s snapshot) viewState {
 		v.DashboardHelp = "tainer is starting up…"
 	}
 
-	pods := append([]podInfo(nil), s.Pods...)
-	sort.SliceStable(pods, func(i, j int) bool {
-		if pods[i].Running != pods[j].Running {
-			return pods[i].Running
-		}
-		return pods[i].Name < pods[j].Name
-	})
-	for _, p := range pods {
+	for _, p := range all {
 		r := podRow{Name: p.Name, Domain: p.Domain, Title: p.Name, Running: p.Running, Busy: s.Busy[p.Name]}
 		if p.Domain != "" {
 			r.Title = p.Domain
@@ -199,6 +194,29 @@ func buildView(s snapshot) viewState {
 	}
 	v.Doctor = buildDoctorRow(s.Doctor)
 	return v
+}
+
+// allPods is the stream's pods plus registered projects the stream has not
+// reported (shown as stopped), running first, then by name.
+func allPods(stream []podInfo, listed []listedProject) []podInfo {
+	known := make(map[string]bool, len(stream))
+	for _, p := range stream {
+		known[p.Name] = true
+	}
+	pods := append([]podInfo(nil), stream...)
+	for _, l := range listed {
+		if !known[l.Name] {
+			known[l.Name] = true
+			pods = append(pods, podInfo{Name: l.Name, Domain: l.Domain})
+		}
+	}
+	sort.SliceStable(pods, func(i, j int) bool {
+		if pods[i].Running != pods[j].Running {
+			return pods[i].Running
+		}
+		return pods[i].Name < pods[j].Name
+	})
+	return pods
 }
 
 func buildDoctorRow(run doctorRun) doctorRow {

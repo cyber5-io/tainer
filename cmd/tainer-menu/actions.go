@@ -77,22 +77,27 @@ func doctorFailureBanner(check, detail string) string {
 	return "Doctor found a problem with " + name + ": " + detail
 }
 
-// runCLI runs the CLI and returns its stdout lines and a failure message
-// ("" on success). A top-level error object is always a failure, and so is
-// a non-zero exit, except a doctor run whose report accompanies exit 1.
-func runCLI(ctx context.Context, cli string, args []string, isDoctor bool) ([]string, string) {
-	if _, err := os.Stat(cli); err != nil {
-		return nil, "tainer was not found"
-	}
+// cliRun is one finished CLI run.
+type cliRun struct {
+	lines  []string
+	stderr string
+	code   int  // exit status; meaningful when ran
+	ran    bool // false when the CLI could not be started or waited for
+}
+
+// execCLI runs the CLI in dir ("" for the menu's own) and collects its
+// stdout lines, stderr and exit status.
+func execCLI(ctx context.Context, cli string, args []string, dir string) cliRun {
 	cmd := exec.CommandContext(ctx, cli, args...)
+	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, "could not run tainer"
+		return cliRun{}
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, "could not run tainer"
+		return cliRun{}
 	}
 	var lines []string
 	sc := bufio.NewScanner(out)
@@ -104,6 +109,27 @@ func runCLI(ctx context.Context, cli string, args []string, isDoctor bool) ([]st
 	// never blocks on a full pipe.
 	_, _ = io.Copy(io.Discard, out)
 	waitErr := cmd.Wait()
+	r := cliRun{lines: lines, stderr: stderr.String(), ran: true}
+	var exit *exec.ExitError
+	switch {
+	case waitErr == nil:
+	case errors.As(waitErr, &exit):
+		r.code = exit.ExitCode()
+	default:
+		r.ran = false
+	}
+	return r
+}
+
+// runCLI runs the CLI and returns its stdout lines and a failure message
+// ("" on success). A top-level error object is always a failure, and so is
+// a non-zero exit, except a doctor run whose report accompanies exit 1.
+func runCLI(ctx context.Context, cli string, args []string, isDoctor bool) ([]string, string) {
+	if _, err := os.Stat(cli); err != nil {
+		return nil, "tainer was not found"
+	}
+	r := execCLI(ctx, cli, args, "")
+	lines := r.lines
 	if ctx.Err() != nil {
 		return lines, "" // cut short by quitting: nothing to report
 	}
@@ -120,25 +146,24 @@ func runCLI(ctx context.Context, cli string, args []string, isDoctor bool) ([]st
 			return lines, env.Error.Message
 		}
 	}
-	var exit *exec.ExitError
-	if waitErr == nil {
-		return lines, ""
-	}
-	if !errors.As(waitErr, &exit) {
+	if !r.ran {
 		return lines, "could not run tainer"
+	}
+	if r.code == 0 {
+		return lines, ""
 	}
 	if isDoctor {
 		if _, ok := parseDoctor(lines); ok {
 			return lines, ""
 		}
 	}
-	if tail := strings.TrimSpace(stderr.String()); tail != "" {
+	if tail := strings.TrimSpace(r.stderr); tail != "" {
 		if r := []rune(tail); len(r) > 200 {
 			tail = string(r[len(r)-200:])
 		}
 		return lines, tail
 	}
-	return lines, fmt.Sprintf("tainer hit a snag (code %d) — Doctor has the details", exit.ExitCode())
+	return lines, fmt.Sprintf("tainer hit a snag (code %d) — Doctor has the details", r.code)
 }
 
 type doctorDoc struct {

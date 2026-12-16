@@ -51,6 +51,7 @@ type app struct {
 	state       appState
 	engine      EngineData
 	pods        []podInfo
+	listed      []listedProject // every registered project, from `list --json`
 	stopSpinner chan struct{}
 	busy        map[string]bool // pods with an action in flight
 	doctor      doctorRun
@@ -65,6 +66,7 @@ func (a *app) snapshot() snapshot {
 		Version: version,
 		Engine:  a.engine.State,
 		Pods:    append([]podInfo(nil), a.pods...),
+		Listed:  append([]listedProject(nil), a.listed...),
 		Busy:    make(map[string]bool, len(a.busy)),
 		Doctor:  a.doctor,
 	}
@@ -110,6 +112,7 @@ func onReady(ctx context.Context) {
 	go func() {
 		_ = runWatch(ctx, tainerCLI, a.onEvent)
 	}()
+	go a.runListLoop(ctx)
 }
 
 func (a *app) setBarIcon(b []byte, template bool) {

@@ -46,6 +46,7 @@ func togglePopup(a *app) {
 		popup.w = w
 		popup.wantClose = false
 		popup.mu.Unlock()
+		go a.refreshList()
 		go runPopup(a, w)
 		return
 	}

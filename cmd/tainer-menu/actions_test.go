@@ -266,3 +266,12 @@ func TestRunActionStderrTailIsRuneSafe(t *testing.T) {
 		t.Fatalf("got %q", err)
 	}
 }
+
+// readArgsMaybe is readArgs for a file that may not exist yet.
+func readArgsMaybe(path string) []string {
+	b, err := os.ReadFile(path)
+	if err != nil || len(strings.TrimSpace(string(b))) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
