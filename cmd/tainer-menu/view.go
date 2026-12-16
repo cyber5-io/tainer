@@ -398,7 +398,7 @@ func (v *popupView) statusHeader(gtx layout.Context, vs viewState) layout.Dimens
 	return layout.Inset{Left: 14, Right: 14, Top: 2, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				pill := func(gtx layout.Context) layout.Dimensions {
+				content := func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 9, Right: 9, Top: 2.5, Bottom: 2.5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -413,9 +413,7 @@ func (v *popupView) statusHeader(gtx layout.Context, vs viewState) layout.Dimens
 						)
 					})
 				}
-				return layout.Background{}.Layout(gtx, capsule(fill), func(gtx layout.Context) layout.Dimensions {
-					return widget.Border{Color: stroke, CornerRadius: 1000, Width: 1}.Layout(gtx, pill)
-				})
+				return layout.Background{}.Layout(gtx, pill(fill, stroke, 1), content)
 			}),
 			layout.Rigid(layout.Spacer{Width: 9}.Layout),
 		}
