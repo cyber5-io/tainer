@@ -456,7 +456,7 @@ MENU_LINUX_DIR := $(BUILD_DIR)/menu-linux
 # Binaries are cached in $(MENU_LINUX_DIR); rerun only when cmd/tainer-menu changes.
 .PHONY: menu-linux
 menu-linux:
-	scripts/menu-linux-remote.sh $(VERSION)
+	scripts/menu-linux-remote.sh $(VERSION) $(CURDIR)/$(MENU_LINUX_DIR)
 
 linux-dist:
 	@if [ ! -f "$(CYBERSTACK_REPO)/cmd/cyberstackd/main.go" ]; then \
@@ -469,7 +469,10 @@ linux-dist:
 		set -e; \
 		echo "==> linux/$$arch"; \
 		mkdir -p $(LINUX_STAGE); \
-		if [ -f $(MENU_LINUX_DIR)/$$arch/tainer-menu ]; then cp $(MENU_LINUX_DIR)/$$arch/tainer-menu $(LINUX_STAGE)/tainer-menu; \
+		rm -f $(LINUX_STAGE)/tainer-menu; \
+		if [ -f $(MENU_LINUX_DIR)/$$arch/tainer-menu ]; then \
+			if [ "$$(cat $(MENU_LINUX_DIR)/$$arch/VERSION 2>/dev/null)" != "$(VERSION)" ]; then echo "linux-dist: the $$arch menu binary is not stamped $(VERSION); run 'make menu-linux' first" >&2; exit 1; fi; \
+			cp $(MENU_LINUX_DIR)/$$arch/tainer-menu $(LINUX_STAGE)/tainer-menu; \
 		elif [ "$$arch" = amd64 ]; then echo "linux-dist: $(MENU_LINUX_DIR)/amd64/tainer-menu is missing; run 'make menu-linux' first" >&2; exit 1; \
 		else echo "linux-dist: no $$arch menu binary; this deb ships without the tray app (see 'make menu-linux')" >&2; fi; \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -ldflags '$(LDFLAGS)' -o $(LINUX_STAGE)/tainer ./cmd/tainer; \
