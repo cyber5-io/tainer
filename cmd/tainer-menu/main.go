@@ -90,9 +90,8 @@ func (a *app) snapshot() snapshot {
 		o := *u.bulk.Outcome
 		s.Bulk.Outcome = &o
 	}
-	s.Confirm = append([]string(nil), u.confirm...)
-	if u.confirm == nil {
-		s.Confirm = nil
+	if u.confirm != nil {
+		s.Confirm = append([]string(nil), u.confirm...)
 	}
 	return s
 }
