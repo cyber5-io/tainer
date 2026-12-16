@@ -450,6 +450,13 @@ verify-pkg-full:
 NFPM_VERSION := v2.41.3
 LINUX_ARCHES := amd64 arm64
 LINUX_STAGE  := $(BUILD_DIR)/linux-stage
+MENU_LINUX_DIR := $(BUILD_DIR)/menu-linux
+
+# Compiles the cgo tray app on the Linux builder (TAINER_LINUX_BUILDER).
+# Binaries are cached in $(MENU_LINUX_DIR); rerun only when cmd/tainer-menu changes.
+.PHONY: menu-linux
+menu-linux:
+	scripts/menu-linux-remote.sh $(VERSION)
 
 linux-dist:
 	@if [ ! -f "$(CYBERSTACK_REPO)/cmd/cyberstackd/main.go" ]; then \
@@ -462,6 +469,9 @@ linux-dist:
 		set -e; \
 		echo "==> linux/$$arch"; \
 		mkdir -p $(LINUX_STAGE); \
+		if [ -f $(MENU_LINUX_DIR)/$$arch/tainer-menu ]; then cp $(MENU_LINUX_DIR)/$$arch/tainer-menu $(LINUX_STAGE)/tainer-menu; \
+		elif [ "$$arch" = amd64 ]; then echo "linux-dist: $(MENU_LINUX_DIR)/amd64/tainer-menu is missing; run 'make menu-linux' first" >&2; exit 1; \
+		else echo "linux-dist: no $$arch menu binary; this deb ships without the tray app (see 'make menu-linux')" >&2; fi; \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -ldflags '$(LDFLAGS)' -o $(LINUX_STAGE)/tainer ./cmd/tainer; \
 		( cd $(CYBERSTACK_REPO) && GOOS=linux GOARCH=$$arch go build -tags containers_image_openpgp -o $(CURDIR)/$(LINUX_STAGE)/cyberstackd ./cmd/cyberstackd ); \
 		test -s $(LINUX_STAGE)/cyberstackd || { echo "linux-dist: cyberstackd build for $$arch produced no binary" >&2; exit 1; }; \

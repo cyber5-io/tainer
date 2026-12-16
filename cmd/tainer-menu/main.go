@@ -6,6 +6,8 @@ package main
 
 import (
 	"context"
+	"flag"
+	"fmt"
 	"os"
 	"sync"
 	"time"
@@ -98,6 +100,12 @@ func (a *app) snapshot() snapshot {
 }
 
 func main() {
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	systray.Run(func() { onReady(ctx) }, cancel)
 	// give runWatch's cancel path a moment to reap the watch child.

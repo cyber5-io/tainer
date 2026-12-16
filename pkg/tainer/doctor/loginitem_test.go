@@ -53,6 +53,9 @@ func TestLoginItemCopyNeverNamesInternals(t *testing.T) {
 }
 
 func TestLoginItemCheckUsesTheProbe(t *testing.T) {
+	if !loginItemApplies {
+		t.Skip("the login item check is macOS-only")
+	}
 	orig := loginItemProbe
 	t.Cleanup(func() { loginItemProbe = orig })
 	loginItemProbe = func(context.Context) (string, bool, error) { return "requiresApproval", true, nil }
