@@ -131,6 +131,7 @@ var (
 	iconQuit      = mustIcon(icons.ActionPowerSettingsNew)
 	iconSync      = mustIcon(icons.NotificationSync)
 	iconDownload  = mustIcon(icons.ActionSystemUpdateAlt)
+	iconFolder    = mustIcon(icons.FileFolder)
 )
 
 func actionIcon(a podAction) *widget.Icon {
@@ -188,6 +189,7 @@ type popupView struct {
 
 	header, footer, newPod, dashboard, doctor, quit widget.Clickable
 	check, bulk, confirmOK, confirmCancel           widget.Clickable
+	openProject                                     widget.Clickable
 	list                                            widget.List
 	rows                                            map[string]*rowWidgets
 	height                                          unit.Dp // last height asked of the window
@@ -243,6 +245,9 @@ func (v *popupView) layout(gtx layout.Context) {
 				return v.menuItem(gtx, &v.newPod, iconNewPod, "New Pod", v.pal.menuItemText, font.Medium, false, vs.DashboardHelp == "")
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return v.menuItem(gtx, &v.openProject, iconFolder, openProjectItem, v.pal.menuItemText, font.Medium, false, true)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return v.menuItem(gtx, &v.dashboard, iconDashboard, "Open Control Dashboard", v.pal.teal, font.SemiBold, false, vs.DashboardHelp == "")
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -279,6 +284,9 @@ func (v *popupView) handleClicks(gtx layout.Context, vs viewState) {
 		if vs.DashboardHelp == "" {
 			openURL(linkDashboard)
 		}
+	}
+	for v.openProject.Clicked(gtx) {
+		go v.a.openExistingProject()
 	}
 	for v.check.Clicked(gtx) {
 		if vs.Check.Enabled {

@@ -49,16 +49,17 @@ type app struct {
 
 	bg sync.WaitGroup // background update work, so tests can wait it out
 
-	mu          sync.Mutex // guards everything below
-	state       appState
-	engine      EngineData
-	pods        []podInfo
-	listed      []listedProject // every registered project, from `list --json`
-	updates     updateState
-	stopSpinner chan struct{}
-	busy        map[string]bool // pods with an action in flight
-	doctor      doctorRun
-	doctorGen   int
+	mu             sync.Mutex // guards everything below
+	state          appState
+	engine         EngineData
+	pods           []podInfo
+	listed         []listedProject // every registered project, from `list --json`
+	updates        updateState
+	openingFolders map[string]bool // folders Open Existing Project is starting
+	stopSpinner    chan struct{}
+	busy           map[string]bool // pods with an action in flight
+	doctor         doctorRun
+	doctorGen      int
 }
 
 // snapshot copies out what the popup renders.
