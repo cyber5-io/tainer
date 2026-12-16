@@ -87,13 +87,12 @@ func trayExtension(ctx context.Context, env linuxMenuEnv) trayState {
 // checkMenuLinux reports whether the menu app starts with the session and
 // has a tray to appear in. With Fix it turns a disabled tray extension on.
 func (d *run) checkMenuLinux(ctx context.Context, env linuxMenuEnv) {
-	d.start(loginItemCheck)
-	r := Result{Name: loginItemCheck}
+	// No menu app is a healthy machine (a server, say): no card at all.
 	if _, err := os.Stat(env.Binary); err != nil {
-		r.Status, r.Detail = StatusSkip, "no menu app here"
-		d.add(r)
 		return
 	}
+	d.start(loginItemCheck)
+	r := Result{Name: loginItemCheck}
 	if _, err := os.Stat(env.Autostart); err != nil {
 		r.Status, r.Detail = StatusWarn, "menu app won't start with your session"
 		r.Hint = "reinstalling the tainer package puts it back"

@@ -51,9 +51,12 @@ const infoEnabled = "ubuntu-appindicators@ubuntu.com\n  Name: Ubuntu AppIndicato
 
 func TestLoginItemLinuxNoMenuApp(t *testing.T) {
 	env, _ := linuxEnv(t, false, false, "GNOME", infoEnabled, nil, nil)
-	r := runLinux(env, false)
-	if r.Name != "login item" || r.Status != StatusSkip || r.Detail != "no menu app here" {
-		t.Errorf("%+v", r)
+	d := &run{}
+	started := false
+	d.opts.Started = func(string) { started = true }
+	d.checkMenuLinux(context.Background(), env)
+	if len(d.report.Results) != 0 || started {
+		t.Errorf("no menu app should add no card: %+v", d.report.Results)
 	}
 }
 
