@@ -7,7 +7,6 @@ package main
 import (
 	"context"
 	"os"
-	"os/exec"
 	"sync"
 	"time"
 
@@ -16,8 +15,12 @@ import (
 
 var version = "dev"
 
-// openPopup shows tainer's own window; the popup task assigns it.
-var openPopup = func() {}
+// openPopup toggles tainer's own window; window.go assigns it on Linux.
+var openPopup = func(*app) {}
+
+// onStateChanged tells an open window to redraw. It is called with a.mu
+// released, so a frame in flight can take the lock.
+var onStateChanged = func() {}
 
 const (
 	spinnerFrame = 160 * time.Millisecond
@@ -41,12 +44,34 @@ type podInfo struct {
 
 type app struct {
 	icons iconSet
+	ctx   context.Context
+	cli   string
 
-	mu          sync.Mutex // guards state, engine, pods, stopSpinner
+	mu          sync.Mutex // guards everything below
 	state       appState
 	engine      EngineData
 	pods        []podInfo
 	stopSpinner chan struct{}
+	busy        map[string]bool // pods with an action in flight
+	doctor      doctorRun
+	doctorGen   int
+}
+
+// snapshot copies out what the popup renders.
+func (a *app) snapshot() snapshot {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := snapshot{
+		Version: version,
+		Engine:  a.engine.State,
+		Pods:    append([]podInfo(nil), a.pods...),
+		Busy:    make(map[string]bool, len(a.busy)),
+		Doctor:  a.doctor,
+	}
+	for k, v := range a.busy {
+		s.Busy[k] = v
+	}
+	return s
 }
 
 func main() {
@@ -57,22 +82,22 @@ func main() {
 }
 
 func onReady(ctx context.Context) {
-	a := &app{icons: buildIconsStyle(os.Getenv("TAINER_MENU_ICON"))}
+	a := &app{icons: buildIconsStyle(os.Getenv("TAINER_MENU_ICON")), ctx: ctx, cli: tainerCLI}
 	a.setBarIcon(a.icons.idle, a.icons.idleTemplate)
 	systray.SetTooltip("tainer")
 
-	systray.SetOnTapped(func() { openPopup() })
+	systray.SetOnTapped(func() { openPopup(a) })
 	open := systray.AddMenuItem("Open tainer", "")
 	doctor := systray.AddMenuItem("Run Doctor — check & heal", "")
 	quit := systray.AddMenuItem("Quit tainer menu", "")
 	go func() {
 		for range open.ClickedCh {
-			openPopup()
+			openPopup(a)
 		}
 	}()
 	go func() {
 		for range doctor.ClickedCh {
-			runDoctorFix()
+			a.runDoctor()
 		}
 	}()
 	go func() {
@@ -99,6 +124,13 @@ func (a *app) setBarIcon(b []byte, template bool) {
 // hello carries the full pod list (and resyncs after any reconnect);
 // pod events are deltas for a single row.
 func (a *app) onEvent(e Event) {
+	if a.fold(e) {
+		onStateChanged()
+	}
+}
+
+// fold applies e under the lock and reports whether anything changed.
+func (a *app) fold(e Event) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	switch {
@@ -124,9 +156,10 @@ func (a *app) onEvent(e Event) {
 			a.pods = append(a.pods, np)
 		}
 	default:
-		return
+		return false
 	}
 	a.applyEngine()
+	return true
 }
 
 func podFromData(p PodData) podInfo {
@@ -189,13 +222,4 @@ func (a *app) setState(s appState) {
 			}
 		}()
 	}
-}
-
-// runDoctorFix fires the installed tainer doctor and lets it work on its own.
-func runDoctorFix() {
-	cmd := exec.Command(tainerCLI, "doctor", "--fix", "--json")
-	if err := cmd.Start(); err != nil {
-		return
-	}
-	go func() { _ = cmd.Wait() }()
 }

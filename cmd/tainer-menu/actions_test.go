@@ -1,0 +1,236 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// argsCLI is a fake CLI that records its arguments to a file and then runs body.
+func argsCLI(t *testing.T, body string) (cli, argsFile string) {
+	t.Helper()
+	argsFile = filepath.Join(t.TempDir(), "args")
+	return fakeCLI(t, `echo "$@" >> `+argsFile+"\n"+body), argsFile
+}
+
+func readArgs(t *testing.T, path string) []string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+func TestRunActionSpawnsVerbPodJSON(t *testing.T) {
+	for _, verb := range []string{"start", "stop", "restart"} {
+		cli, args := argsCLI(t, `echo '{"v":1,"name":"blog"}'`)
+		if err := runAction(context.Background(), cli, verb, "blog"); err != nil {
+			t.Fatalf("%s: %v", verb, err)
+		}
+		if got := readArgs(t, args); len(got) != 1 || got[0] != verb+" blog --json" {
+			t.Fatalf("%s: args %q", verb, got)
+		}
+	}
+}
+
+func TestRunActionDoctorIsDoctorFix(t *testing.T) {
+	cli, args := argsCLI(t, `echo '{"checks":[{"name":"dns","status":"ok"}],"healthy":true}'`)
+	if err := runAction(context.Background(), cli, "doctor", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := readArgs(t, args); got[0] != "doctor --fix --json" {
+		t.Fatalf("args %q", got)
+	}
+}
+
+func TestRunActionFailureNamesThePod(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"error envelope", `echo '{"v":1,"error":{"code":"port-busy","message":"port 80 is taken"}}'; exit 1`, "blog: port 80 is taken"},
+		{"envelope without a message", `echo '{"v":1,"error":{"code":"x"}}'; exit 1`, "blog: the command failed"},
+		{"envelope on a clean exit", `echo '{"v":1,"error":{"code":"x","message":"nope"}}'`, "blog: nope"},
+		{"stderr tail", `echo 'disk full' >&2; exit 1`, "blog: disk full"},
+		{"silent non-zero exit", `exit 3`, "blog: tainer hit a snag (code 3) — Doctor has the details"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := runAction(context.Background(), fakeCLI(t, c.body), "start", "blog")
+			if err == nil || err.Error() != c.want {
+				t.Fatalf("got %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestRunActionStderrTailIsCapped(t *testing.T) {
+	err := runAction(context.Background(), fakeCLI(t, `printf 'x%.0s' $(seq 1 500) >&2; exit 1`), "start", "blog")
+	if err == nil || err.Error() != "blog: "+strings.Repeat("x", 200) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRunActionMissingCLI(t *testing.T) {
+	err := runAction(context.Background(), filepath.Join(t.TempDir(), "nope"), "start", "blog")
+	if err == nil || err.Error() != "blog: tainer was not found" {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRunDoctorOutcomes(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want doctorOutcome
+		err  string
+	}{
+		{"healthy", `echo '{"checks":[{"name":"dns","status":"ok"}],"healthy":true}'`,
+			doctorOutcome{Kind: outcomeHealthy}, ""},
+		{"fixed, pretty-printed", "printf '{\\n  \"checks\": [],\\n  \"fixed\": [\"dns\", \"router\"],\\n  \"healthy\": true\\n}\\n'",
+			doctorOutcome{Kind: outcomeFixed, Fixed: 2}, ""},
+		{"failing report exits 1", `echo '{"checks":[{"name":"ok","status":"ok"},{"name":"dns","status":"fail","detail":"no answer"}],"healthy":false}'; exit 1`,
+			doctorOutcome{Kind: outcomeFailing, Check: "dns", Detail: "no answer"}, "Doctor found a problem with dns: no answer"},
+		{"failing without healthy field", `echo '{"checks":[{"name":"dns","status":"fail"}]}'; exit 1`,
+			doctorOutcome{Kind: outcomeFailing, Check: "dns"}, "Doctor found a problem with dns"},
+		{"unhealthy with no failing check", `echo '{"checks":[],"healthy":false}'; exit 1`,
+			doctorOutcome{Kind: outcomeFailing}, "Doctor found a problem with something"},
+		{"clean exit, unreadable report", `echo 'hello'`,
+			doctorOutcome{Kind: outcomeHealthy}, ""},
+		{"error envelope", `echo '{"v":1,"error":{"code":"stack-unreachable","message":"tainer is not running"}}'; exit 1`,
+			doctorOutcome{Kind: outcomeCouldNotRun}, "Doctor couldn't run: tainer is not running"},
+		{"non-zero exit without a report", `echo 'boom' >&2; exit 2`,
+			doctorOutcome{Kind: outcomeCouldNotRun}, "Doctor couldn't run: boom"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := runDoctor(context.Background(), fakeCLI(t, c.body))
+			if got != c.want {
+				t.Fatalf("outcome %+v, want %+v", got, c.want)
+			}
+			if (err == nil) != (c.err == "") || (err != nil && err.Error() != c.err) {
+				t.Fatalf("err %v, want %q", err, c.err)
+			}
+		})
+	}
+}
+
+// recorder swaps the notification and change hooks for the test's duration.
+type recorder struct {
+	mu      sync.Mutex
+	posted  []string
+	changes int
+}
+
+func record(t *testing.T) *recorder {
+	t.Helper()
+	r := &recorder{}
+	oldN, oldC := notify, onStateChanged
+	notify = func(body string) { r.mu.Lock(); r.posted = append(r.posted, body); r.mu.Unlock() }
+	onStateChanged = func() { r.mu.Lock(); r.changes++; r.mu.Unlock() }
+	t.Cleanup(func() { notify, onStateChanged = oldN, oldC })
+	return r
+}
+
+func (r *recorder) notes() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.posted...)
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestPerformMarksTheRowBusyAndIgnoresRepeats(t *testing.T) {
+	r := record(t)
+	gate := filepath.Join(t.TempDir(), "go")
+	cli, args := argsCLI(t, `while [ ! -e `+gate+` ]; do sleep 0.02; done`)
+	a := &app{ctx: context.Background(), cli: cli}
+	a.perform(actStop, "blog")
+	waitFor(t, "busy row", func() bool { return a.snapshot().Busy["blog"] })
+	a.perform(actStop, "blog")
+	if err := os.WriteFile(gate, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "row to settle", func() bool { return !a.snapshot().Busy["blog"] })
+	if got := readArgs(t, args); len(got) != 1 || got[0] != "stop blog --json" {
+		t.Fatalf("a busy pod takes no second action: %q", got)
+	}
+	if n := r.notes(); len(n) != 0 {
+		t.Fatalf("success posts nothing: %q", n)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.changes < 2 {
+		t.Fatalf("the window must redraw on busy and on settle, got %d changes", r.changes)
+	}
+}
+
+func TestPerformPostsTheFailure(t *testing.T) {
+	r := record(t)
+	a := &app{ctx: context.Background(), cli: fakeCLI(t, `echo '{"v":1,"error":{"code":"x","message":"port 80 is taken"}}'; exit 1`)}
+	a.perform(actStart, "blog")
+	waitFor(t, "notification", func() bool { return len(r.notes()) == 1 })
+	if got := r.notes()[0]; got != "blog: port 80 is taken" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestPerformOpensLinksWithoutTheCLI(t *testing.T) {
+	record(t)
+	var mu sync.Mutex
+	var opened []string
+	old := openURL
+	openURL = func(u string) { mu.Lock(); opened = append(opened, u); mu.Unlock() }
+	t.Cleanup(func() { openURL = old })
+	cli, args := argsCLI(t, ``)
+	a := &app{ctx: context.Background(), cli: cli, pods: []podInfo{{Name: "blog", Domain: "blog.tainer.me"}}}
+	a.perform(actOpen, "blog")
+	a.perform(actManage, "blog")
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"https://blog.tainer.me", "https://my.tainer.me/pods/blog"}; strings.Join(opened, " ") != strings.Join(want, " ") {
+		t.Fatalf("opened %q", opened)
+	}
+	if _, err := os.Stat(args); err == nil {
+		t.Fatal("links must not spawn the CLI")
+	}
+}
+
+func TestDoctorRowRunsThenShowsItsOutcomeThenRests(t *testing.T) {
+	r := record(t)
+	old := doctorHold
+	doctorHold = 100 * time.Millisecond
+	t.Cleanup(func() { doctorHold = old })
+	gate := filepath.Join(t.TempDir(), "go")
+	a := &app{ctx: context.Background(), cli: fakeCLI(t, `while [ ! -e `+gate+` ]; do sleep 0.02; done
+echo '{"checks":[{"name":"dns","status":"fail","detail":"no answer"}],"healthy":false}'; exit 1`)}
+	a.runDoctor()
+	waitFor(t, "running row", func() bool { return a.snapshot().Doctor.Running })
+	a.runDoctor()
+	if err := os.WriteFile(gate, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "outcome", func() bool { return a.snapshot().Doctor.Done != nil })
+	if d := a.snapshot().Doctor; d.Running || d.Done.Kind != outcomeFailing || d.Done.Check != "dns" {
+		t.Fatalf("got %+v", d)
+	}
+	waitFor(t, "row to rest", func() bool { d := a.snapshot().Doctor; return !d.Running && d.Done == nil })
+	if n := r.notes(); len(n) != 1 || n[0] != "Doctor found a problem with dns: no answer" {
+		t.Fatalf("one banner per run: %q", n)
+	}
+}
