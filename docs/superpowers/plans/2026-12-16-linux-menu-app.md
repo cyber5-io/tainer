@@ -82,20 +82,24 @@
 - [ ] **Step 6: Implement window.go + view.go** — Gio layout mirroring MenuContent/StatusHeader/PodRow/Theme (spacing, pill colors, row anatomy from Theme.swift; logos from the restored assets); no machine gate beyond compile — visual verification is Task 7. Gate: `GOOS=linux CGO_ENABLED=1 go build ./cmd/tainer-menu` **inside a linux container or on CI** (cgo; expected not to link on the mac) and `go test ./cmd/tainer-menu/` for the pure parts on darwin with window.go excluded by `//go:build linux`.
 - [ ] **Step 7: Commit** — `git commit -m "feat(menu-linux): the popup — the Mac dropdown, pixel for pixel, in Gio"`
 
-### Task 4: CI build for the cgo binary
+### Task 4: Build the cgo binary on the laptop
+
+Ruling (Leni, 2026-12-16): no CI — compile on the Linux laptop (10.0.4.226, Ubuntu 26.04 amd64, SSH key auth, no passwordless sudo) or in a tainer instance. Laptop is primary; a tainer build pod is the fallback if arm64 cross-compiling from it fights back.
 
 **Files:**
-- Create: `.github/workflows/menu-linux.yml` (first workflow in this repo)
-- Create: `scripts/fetch-menu-linux.sh`
-- Modify: `Makefile` (linux-dist consumes the fetched binaries)
+- Create: `scripts/build-menu-linux.sh` (runs ON a Debian/Ubuntu host: checks deps and prints the one `sudo apt-get install` line if missing — never sudoes itself; builds native-arch `tainer-menu`, and arm64 via `dpkg --add-architecture arm64` multiarch cross when the toolchain is present)
+- Create: `scripts/menu-linux-remote.sh` (runs on the Mac: rsync the module to the laptop, run the build script there over ssh, scp binaries back to `dist/build/menu-linux/<arch>/tainer-menu`)
+- Modify: `Makefile` (`menu-linux` target invoking the remote script; `linux-dist` stages the binaries and fails with a message naming `make menu-linux` when they're absent — binaries are cached, so the laptop is only needed when `cmd/tainer-menu` changed)
 
 **Interfaces:**
-- Produces: workflow on `workflow_dispatch` + tags `v*`: two jobs (ubuntu-latest amd64, ubuntu-24.04-arm arm64), `apt-get install -y libwayland-dev libx11-dev libxkbcommon-dev libgles2-mesa-dev libegl1-mesa-dev libxkbcommon-x11-dev libvulkan-dev`, `CGO_ENABLED=1 go build -ldflags "-X main.version=$VERSION" ./cmd/tainer-menu`, artifact `tainer-menu-linux-<arch>`. `scripts/fetch-menu-linux.sh <version>` = `gh run download` of the latest successful run for that ref into `dist/build/menu-linux/<arch>/tainer-menu`.
+- Consumes: Task 3's buildable-with-cgo `cmd/tainer-menu`.
+- Produces: `dist/build/menu-linux/amd64/tainer-menu` (required) and `dist/build/menu-linux/arm64/tainer-menu` (best effort this task — if multiarch cross is blocked, the arm64 .deb ships without the menu app and the gap is recorded in the bring-up checklist for a follow-up via a tainer build pod).
 
-- [ ] **Step 1: Write the workflow + fetch script** (single-line commands in the script).
-- [ ] **Step 2: Verify end to end** — push the branch, `gh workflow run menu-linux.yml --ref <branch>`, wait green, `scripts/fetch-menu-linux.sh` produces two executables; `file` reports ELF amd64/arm64.
-- [ ] **Step 3: Makefile** — `linux-dist` stages `dist/build/menu-linux/$$arch/tainer-menu` into `$(LINUX_STAGE)` and fails with a clear message naming the fetch script when absent.
-- [ ] **Step 4: Commit** — `git commit -m "build: the Linux menu binary comes from CI (cgo) and rides into the deb"`
+- [ ] **Step 1: Write both scripts** (single-line commands; deps: golang-go or a pinned Go tarball under ~/.cache/tainer-build, libwayland-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libegl1-mesa-dev libgles2-mesa-dev libvulkan-dev).
+- [ ] **Step 2: Verify amd64 end to end** — `make menu-linux` from the Mac; `file dist/build/menu-linux/amd64/tainer-menu` reports ELF x86-64; run `./tainer-menu --help`-equivalent smoke over ssh (binary starts and exits cleanly without a session bus? it should log and idle — smoke = exits 0 on `-version`; add a `-version` flag if absent).
+- [ ] **Step 3: Attempt arm64 cross on the laptop** — record the outcome either way; wire into the same target when it works.
+- [ ] **Step 4: Makefile staging + absent-binary message** — `make linux-dist` consumes the cache.
+- [ ] **Step 5: Commit** — `git commit -m "build: the Linux menu binary builds on the Linux box and rides into the deb"`
 
 ### Task 5: Package it (.deb, Debian/Ubuntu)
 
