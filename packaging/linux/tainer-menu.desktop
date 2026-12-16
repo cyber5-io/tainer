@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=tainer menu
+Comment=Your pods, one click away
+Exec=/opt/tainer/bin/tainer-menu
+Icon=tainer-menu
+Categories=Development;
+X-GNOME-Autostart-enabled=true

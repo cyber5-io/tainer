@@ -11,6 +11,11 @@ license: BSL-1.1
 depends:
   - crun
   - nftables
+scripts:
+  postinstall: packaging/linux/postinst.sh
+# Keep `contents:` the last key: linux-dist appends nfpm-menu.yaml.in (more
+# contents entries plus recommends) to a copy of this file when the tray app
+# is staged for the arch.
 contents:
   # Must match LINUX_STAGE in the Makefile (nfpm does not expand env here).
   - src: dist/build/linux-stage/tainer
@@ -32,5 +37,3 @@ contents:
     dst: /usr/lib/systemd/system/cyberstack.service
     file_info:
       mode: 0644
-scripts:
-  postinstall: packaging/linux/postinst.sh
