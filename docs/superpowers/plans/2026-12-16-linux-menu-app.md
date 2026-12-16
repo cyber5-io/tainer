@@ -1,185 +1,141 @@
-# Linux Menu App (tray) Implementation Plan
+# Linux Menu App Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Ship the tainer tray app on Linux — the menu-bar face of tainer, in the `.deb` — by resurrecting the retired Go systray app as a Linux-first client of `tainer watch --json`.
+**Goal:** The tainer menu app on Linux (Debian/Ubuntu), matching the current macOS menu app's interface: tray icon with the four brand states, and a click-opened popup that mirrors the SwiftUI dropdown — status pill, pod rows with inline actions, dashboard button, doctor, branded footer.
 
-**Architecture:** The Go app deleted in `6814069ec8` ("build: ship the SwiftUI menu app and retire the Go one") was already the spec's designated Linux implementation: a watch-stream client over the vendored `fyne.io/systray` (pure-Go StatusNotifierItem + dbusmenu over D-Bus on Linux, no cgo). We restore it from the parent commit, strip its darwin-only custom views, align its copy with the current voice, and add it to the Linux packaging. macOS packaging and the SwiftUI app are untouched.
+**Architecture:** Two layers sharing one process. (1) The tray icon is StatusNotifierItem over D-Bus via the resurrected vendored `fyne.io/systray` fork, extended so a left click emits SNI `Activate` instead of opening a dbusmenu (right-click keeps a minimal context menu). (2) The popup is a small frameless **Gio** (gioui.org) window — immediate-mode, pixel-level control, so the macOS design transfers one to one; Gio also runs on Windows, so this window is the future Windows tray app's face too. State comes from the same `tainer watch --json` client the retired Go app already had (restored with its tests); actions shell out to the CLI exactly like the Mac app's ActionRunner. Gio needs cgo on Linux, so the menu binary is built by a GitHub Actions workflow (amd64 + arm64) and fetched into the `.deb` at release time; everything else in the pipeline is unchanged. Scope ruling (Leni, 2026-12-16): Debian/Ubuntu now, RedHat/SUSE later.
 
-**Tech Stack:** Go, vendored `fyne.io/systray` fork (`third_party/systray`), nfpm `.deb`, XDG autostart.
+**Tech Stack:** Go, vendored `fyne.io/systray` (SNI/dbusmenu, patched), gioui.org, GitHub Actions (ubuntu-latest + ubuntu-24.04-arm), nfpm `.deb`, XDG autostart.
 
-**Spec:** `docs/superpowers/specs/2026-10-31-menu-app-design.md` (§Platform sequencing: Linux tray "consuming the identical watch stream; design transfers one to one; toolkit is the builder's call") and `docs/superpowers/specs/2026-10-31-host-bridge-design.md` §d (the Go systray app is the reference watch client). Toolkit call made here: the resurrected Go app, not a new GTK/Qt build.
+**Spec:** `docs/superpowers/specs/2026-10-31-menu-app-design.md` (Linux tray: "design transfers one to one; toolkit is the builder's call" — toolkit call made here: Gio popup + SNI icon) and `2026-10-31-host-bridge-design.md` §d. Visual reference: `apps/menu-macos/Sources/TainerMenu/Views/` (MenuContent, StatusHeader, PodRow, Theme) and the "Tainer UI Mockups" canvas.
 
 ## Global Constraints
 
-- Copy voice (core/CLAUDE.md §Copy voice): user-facing strings never say podman/docker/engine/VM/container; status words are exactly HEALTHY / RECOVERING / UNREACHABLE / CONNECTING (Leni, 2026-12-14).
-- No login, no account awareness, no features beyond the spec's dropdown inventory.
-- No AI attribution anywhere; commit messages carry no Co-Authored-By per repo rule — **core repo rule overrides the harness default**.
-- macOS is untouched: `make pkg-*` output identical, `apps/menu-macos` untouched, `go test ./...` on darwin stays green.
+- Copy voice (core/CLAUDE.md §Copy voice); status words exactly HEALTHY / RECOVERING / UNREACHABLE / CONNECTING; no podman/docker/engine/VM/container in any string.
+- Reuse the macOS app's exact user-facing strings wherever the element exists there (ViewModels.swift / MenuContent.swift are the source); new strings only for Linux-only elements.
+- No login, no account awareness, nothing beyond the spec's dropdown inventory.
+- No AI attribution; core-repo commits carry no Co-Authored-By (repo rule overrides harness default).
+- macOS untouched: `make pkg-*` identical, `apps/menu-macos` untouched, darwin `go test ./...` green.
+- Brand links via `/go/` only (`tainer.dev/go/tainerapp`, `cyber5.io/go/tainerapp`); dashboard links `https://my.tainer.me` and `/pods/<name>`.
 - Single-line shell commands in docs and scripts.
-- Brand links only via `/go/` redirects: `https://tainer.dev/go/tainerapp`, `https://cyber5.io/go/tainerapp`.
-- Dashboard deep links: `https://my.tainer.me` (front door), `https://my.tainer.me/pods/<name>` (pod detail).
+- Laptop ground truth (probed 2026-12-16): Ubuntu 26.04.1 LTS, GNOME Shell 50.1, Wayland, x86_64; `ubuntu-appindicators@ubuntu.com` ships preinstalled (pkg `gnome-shell-ubuntu-extensions`) but can be disabled — doctor hints, never auto-enables.
 
 ## Review Focus
 
-- GNOME without the AppIndicator extension: no SNI host on the bus — the app must keep running quietly (watching, ready for when a host appears), never crash or spin; the bring-up doc names the extension. (Task 5 doc; Task 1 keeps systray's stock behaviour, verify on laptop.)
-- Watch stream dies or CLI missing: icon goes CONNECTING→UNREACHABLE via daemon-side timing; the restored backoff tests in `watchclient_test.go` must still pass unmodified (Task 1).
-- More pods than slots (17+): extras are silently invisible in the slot model — the last slot must become "… and N more — open the dashboard" linking to my.tainer.me (Task 2 test).
-- Daemon down at app launch: status shows CONNECTING, doctor row still works (it can wake the stack) (Task 2 manual step; watch tests cover the state).
-- Light and dark trays: `TAINER_MENU_ICON` style env carries over; default must be legible on both — laptop checklist item (Task 5).
+- Appindicator extension disabled on GNOME (the laptop's actual state): the app self-heals once via the session bus and notifies; a re-disable is respected (marker) and becomes a doctor warn whose `--fix` re-enables. No customer ever types a GNOME command (Task 2 + Task 6 tests; Task 7 manual).
+- Popup on Wayland: no self-positioning — window appears compositor-placed, frameless, and must close on focus loss so it never lingers as a zombie window (Task 3; manual on laptop).
+- Watch stream dies / CLI absent: restored backoff tests pass unmodified; popup shows UNREACHABLE state, tray pulses per daemon timing (Task 1).
+- Action failures: row reverts and a desktop notification names the pod (`notify-send` equivalent via D-Bus) — never an error dialog (Task 3 test on the view-model, manual for the notification).
+- Many pods: the popup scrolls (no 16-slot limit in our own window); 0 pods shows the Mac app's empty state (Task 3 test).
 
 ---
 
-### Task 1: Resurrect the app and the vendored systray, Linux-first
+### Task 1: Resurrect the watch client, icons, and vendored systray
 
 **Files:**
-- Restore: `cmd/tainer-menu/` (main.go, icon.go, watchclient.go, watchclient_test.go, preview.go, icon-mark.png, icon-source.svg, logo sources) from `6814069ec8^`
-- Restore: `third_party/systray/` (whole tree) from `6814069ec8^`
-- Modify: `go.mod`, `go.sum` (re-add `fyne.io/systray` + `replace` → `./third_party/systray`, godbus deps — copy the four lines removed by `6814069ec8`)
+- Restore from `6814069ec8^`: `third_party/systray/` (whole tree); `cmd/tainer-menu/watchclient.go`, `watchclient_test.go`, `icon.go`, `icon-mark.png`, `icon-source.svg`
+- Create: `cmd/tainer-menu/main.go` (minimal: systray lifecycle + watch wiring; the popup arrives in Task 3)
+- Modify: `go.mod`, `go.sum` (re-add `fyne.io/systray` + `replace` → `./third_party/systray` and godbus deps — the four lines `git show 6814069ec8 -- go.mod go.sum` removed)
+
+**Interfaces:**
+- Produces: `runWatch(ctx, cli, onEvent)`, `EngineData` + event types, `iconSet`/`buildIconsStyle` — unchanged from history; `cmd/tainer-menu` builds for linux (cgo-free until Task 3).
+
+- [ ] **Step 1: Restore the files** — `git checkout 6814069ec8^ -- third_party/systray cmd/tainer-menu/watchclient.go cmd/tainer-menu/watchclient_test.go cmd/tainer-menu/icon.go cmd/tainer-menu/icon-mark.png cmd/tainer-menu/icon-source.svg` plus the go.mod/go.sum lines; write the minimal new `main.go` (systray.Run, bar icon from `iconSet`, tooltip, watch goroutine driving icon state — port that logic from the historical main.go's `onEvent`/`applyEngine` unchanged).
+- [ ] **Step 2: Run the restored tests** — `go test ./cmd/tainer-menu/` — PASS (watchclient tests are pure Go; fix compile drift only, never test logic).
+- [ ] **Step 3: Verify linux builds** — `GOOS=linux GOARCH=amd64 go build -o /dev/null ./cmd/tainer-menu && GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/tainer-menu && go build ./...` — all pass.
+- [ ] **Step 4: Commit** — `git commit -m "feat(menu-linux): resurrect the watch client, state icons and vendored systray"`
+
+### Task 2: Left click = Activate (our window), right click = context menu
+
+**Files:**
+- Modify: `third_party/systray/systray_unix.go`, `systray_notifier_unix.go` (the fork already carries a darwin patch; this is its linux twin)
 - Modify: `cmd/tainer-menu/main.go`
+- Test: `third_party/systray/activate_unix_test.go` (new)
 
 **Interfaces:**
-- Produces: `cmd/tainer-menu` building for `linux/amd64` and `linux/arm64`; `runWatch(ctx, cli, onEvent)` and the `EngineData`/event types unchanged for Task 2.
+- Produces: `systray.SetActivateHandler(func())` — linux: SNI `ItemIsMenu=false`, D-Bus `Activate(x,y)` invokes the handler; other GOOS: no-op. Context menu (right click) still dbusmenu.
 
-- [ ] **Step 1: Restore the trees**
+- [ ] **Step 0: Write the failing self-heal tests** — a customer never runs a GNOME command (Leni, 2026-12-16). Pure decision function in `cmd/tainer-menu/trayheal.go`: `trayHeal(ext extState, markerExists bool) healAction` where extState ∈ {enabled, disabled, absent, notGnome} → enabled/notGnome: nothing; disabled + no marker: enable + write marker + notify "tainer turned on the system tray so its icon has a home"; disabled + marker: nothing (the user's choice stands — doctor hints instead); absent: nothing (package missing is doctor's news). Marker: `~/.config/tainer/tray-enabled`. The enable itself calls `org.gnome.Shell.Extensions.EnableExtension("ubuntu-appindicators@ubuntu.com")` on the session bus at app startup when no StatusNotifierWatcher host is registered.
+- [ ] **Step 1: Write the failing Activate test** — unit test on the notifier object: with a handler set, invoking the generated SNI `Activate` method calls it; `ItemIsMenu` property reports false iff a handler is set.
+- [ ] **Step 2: Verify it fails** — `GOOS=linux go test -c ./third_party/systray` compiles, then run the test on darwin if the package allows, else `go vet` + the Task 7 laptop check carries runtime proof; minimum machine-checked gate: the new test compiles and passes under `go test ./third_party/systray/` if the package is buildable on darwin, otherwise under `GOOS=linux go build` + laptop.
+- [ ] **Step 3: Implement** — trayheal.go (decision function + D-Bus enable + marker + notification), handler plumbing in the SNI export; context menu in main.go: `Open tainer` (same handler), `Run Doctor — check & heal`, `Quit tainer menu`.
+- [ ] **Step 4: Builds + tests green** — `go build ./... && go test ./cmd/tainer-menu/ ./third_party/systray/...`
+- [ ] **Step 5: Commit** — `git commit -m "feat(menu-linux): left click opens tainer, right click keeps a small menu"`
 
-Run: `git checkout 6814069ec8^ -- cmd/tainer-menu third_party/systray` then re-add the go.mod/go.sum lines that commit removed (`git show 6814069ec8 -- go.mod go.sum` shows them).
-
-- [ ] **Step 2: Run the restored tests to establish the baseline**
-
-Run: `go test ./cmd/tainer-menu/`
-Expected: PASS (watchclient tests are pure Go; fix only compile breakage from the current tree — e.g. moved packages — never test logic).
-
-- [ ] **Step 3: De-darwin the app code**
-
-In `main.go`: replace both `SetBrandView` rows with plain menu items — header `tainer <version>` (tooltip "Open tainer.dev", click → tainerURL) and footer `tainer is a Cyber5 product` (click → cyber5URL); version comes from the existing `-X main.version` ldflag (add `var version = "dev"` if absent). Replace `exec.Command("open", u)` with a GOOS switch: `xdg-open` on linux, `open` on darwin (darwin kept only so `go test ./...` runs on the dev Mac).
-
-- [ ] **Step 4: Verify builds**
-
-Run: `go test ./cmd/tainer-menu/ && GOOS=linux GOARCH=amd64 go build -o /dev/null ./cmd/tainer-menu && GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/tainer-menu && go build ./...`
-Expected: all succeed (systray's linux path is pure Go — no cgo, cross-compiles from macOS).
-
-- [ ] **Step 5: Commit**
-
-`git add -A cmd/tainer-menu third_party/systray go.mod go.sum && git commit -m "feat(menu-linux): resurrect the Go tray app as the Linux menu app"`
-
-### Task 2: Dropdown parity and current copy
+### Task 3: The popup window (Gio), one-to-one with the Mac dropdown
 
 **Files:**
-- Modify: `cmd/tainer-menu/main.go`
-- Test: `cmd/tainer-menu/menu_test.go` (new — pure functions only)
+- Create: `cmd/tainer-menu/window.go` (Gio shell: frameless, dark/light from the desktop's color-scheme, closes on focus loss), `cmd/tainer-menu/view.go` (layout), `cmd/tainer-menu/viewmodel.go` (pure state→rows derivation), `cmd/tainer-menu/actions.go` (CLI spawns + desktop notification on failure)
+- Test: `cmd/tainer-menu/viewmodel_test.go`, `cmd/tainer-menu/actions_test.go`
+- Modify: `go.mod` (gioui.org)
 
 **Interfaces:**
-- Consumes: Task 1's restored `EngineData`, `podInfo`, slot model.
-- Produces: `statusLine(state appState, running, total int) string`, `overflowLine(hidden int) string` — exported-in-package pure helpers the tests pin.
+- Consumes: Task 1's `EngineData`/pod events; Task 2's activate handler (toggles the window).
+- Produces: `buildView(s snapshot) viewState` — pure; `viewState` carries: header (version), status pill (word + color + "N of M pods running"), `[]podRow{Name, Domain, Running, Busy}`, button sets per row (running: open/restart/stop/manage; stopped: start/manage), empty-state text, footer. `runAction(ctx, cli, verb, pod string) error` streams the CLI and reports failure.
 
-- [ ] **Step 1: Write the failing tests**
+- [ ] **Step 1: Write the failing view-model tests** — pin: status pill word per state (the four ruled words, CONNECTING before the first hello); counts line; row ordering (running first, then alphabetical — match ListRefresher.swift); button sets per state; busy row shows working state; empty state copy taken verbatim from MenuContent.swift; overflow absent (scrolling, not slots).
+- [ ] **Step 2: Verify they fail** — `go test ./cmd/tainer-menu/ -run ViewModel` — FAIL undefined.
+- [ ] **Step 3: Implement viewmodel.go** — pure functions only; PASS.
+- [ ] **Step 4: Write the failing action tests** — `runAction` spawns `<cli> <verb> <pod> --json`, failure surfaces pod name in the error; doctor action is `doctor --fix`. Fake the exec (same seam watchclient_test uses).
+- [ ] **Step 5: Implement actions.go + notification** (D-Bus `org.freedesktop.Notifications`, body: the Mac app's failure copy from ViewModels.swift) — PASS.
+- [ ] **Step 6: Implement window.go + view.go** — Gio layout mirroring MenuContent/StatusHeader/PodRow/Theme (spacing, pill colors, row anatomy from Theme.swift; logos from the restored assets); no machine gate beyond compile — visual verification is Task 7. Gate: `GOOS=linux CGO_ENABLED=1 go build ./cmd/tainer-menu` **inside a linux container or on CI** (cgo; expected not to link on the mac) and `go test ./cmd/tainer-menu/` for the pure parts on darwin with window.go excluded by `//go:build linux`.
+- [ ] **Step 7: Commit** — `git commit -m "feat(menu-linux): the popup — the Mac dropdown, pixel for pixel, in Gio"`
 
-```go
-func TestStatusLine(t *testing.T) {
-	cases := []struct{ s appState; run, tot int; want string }{
-		{stateActive, 2, 5, "HEALTHY — 2 of 5 pods running"},
-		{stateIdle, 0, 3, "HEALTHY — nothing running"},
-		{stateRecovering, 0, 3, "RECOVERING — bringing tainer back"},
-		{stateFailed, 0, 3, "UNREACHABLE — run doctor"},
-	}
-	for _, c := range cases {
-		if got := statusLine(c.s, c.run, c.tot); got != c.want {
-			t.Fatalf("statusLine(%v,%d,%d) = %q, want %q", c.s, c.run, c.tot, got, c.want)
-		}
-	}
-}
-
-func TestOverflowLine(t *testing.T) {
-	if got := overflowLine(3); got != "… and 3 more — open the dashboard" {
-		t.Fatalf("got %q", got)
-	}
-}
-```
-
-- [ ] **Step 2: Run to verify they fail**
-
-Run: `go test ./cmd/tainer-menu/ -run 'TestStatusLine|TestOverflowLine'`
-Expected: FAIL (undefined functions).
-
-- [ ] **Step 3: Implement**
-
-Extract the status-line text into `statusLine`, wire it where the status item is set. Add an **Open Control Dashboard** item (above the doctor row, click → `https://my.tainer.me`). Rename the doctor row to `Run Doctor — check & heal` (match the SwiftUI app). When pods exceed the slots, render the last slot as `overflowLine(hidden)` with a click → my.tainer.me (no submenu). Quit item: `Quit tainer menu` stays (quits the app, never the stack).
-
-- [ ] **Step 4: Run the package tests**
-
-Run: `go test ./cmd/tainer-menu/`
-Expected: PASS, including the restored watchclient tests.
-
-- [ ] **Step 5: Commit**
-
-`git add cmd/tainer-menu && git commit -m "feat(menu-linux): dashboard row, overflow row, and the current voice"`
-
-### Task 3: Ship it in the .deb
+### Task 4: CI build for the cgo binary
 
 **Files:**
-- Create: `packaging/linux/tainer-menu.desktop` (one file, installed to both XDG locations)
-- Create: `packaging/linux/tainer-menu-icon.png` (256×256, rendered once from `packaging/brand/` mark SVG; committed)
-- Modify: `Makefile` (linux-dist stages `tainer-menu` per arch), `packaging/linux/nfpm.yaml`
+- Create: `.github/workflows/menu-linux.yml` (first workflow in this repo)
+- Create: `scripts/fetch-menu-linux.sh`
+- Modify: `Makefile` (linux-dist consumes the fetched binaries)
 
 **Interfaces:**
-- Consumes: Task 1's buildable `cmd/tainer-menu`.
-- Produces: `.deb` containing `/opt/tainer/bin/tainer-menu`, `/etc/xdg/autostart/tainer-menu.desktop`, `/usr/share/applications/tainer-menu.desktop`, `/usr/share/icons/hicolor/256x256/apps/tainer-menu.png`.
+- Produces: workflow on `workflow_dispatch` + tags `v*`: two jobs (ubuntu-latest amd64, ubuntu-24.04-arm arm64), `apt-get install -y libwayland-dev libx11-dev libxkbcommon-dev libgles2-mesa-dev libegl1-mesa-dev libxkbcommon-x11-dev libvulkan-dev`, `CGO_ENABLED=1 go build -ldflags "-X main.version=$VERSION" ./cmd/tainer-menu`, artifact `tainer-menu-linux-<arch>`. `scripts/fetch-menu-linux.sh <version>` = `gh run download` of the latest successful run for that ref into `dist/build/menu-linux/<arch>/tainer-menu`.
 
-- [ ] **Step 1: Desktop entry**
+- [ ] **Step 1: Write the workflow + fetch script** (single-line commands in the script).
+- [ ] **Step 2: Verify end to end** — push the branch, `gh workflow run menu-linux.yml --ref <branch>`, wait green, `scripts/fetch-menu-linux.sh` produces two executables; `file` reports ELF amd64/arm64.
+- [ ] **Step 3: Makefile** — `linux-dist` stages `dist/build/menu-linux/$$arch/tainer-menu` into `$(LINUX_STAGE)` and fails with a clear message naming the fetch script when absent.
+- [ ] **Step 4: Commit** — `git commit -m "build: the Linux menu binary comes from CI (cgo) and rides into the deb"`
 
-```ini
-[Desktop Entry]
-Type=Application
-Name=tainer menu
-Comment=Your pods, one click away
-Exec=/opt/tainer/bin/tainer-menu
-Icon=tainer-menu
-Categories=Development;
-X-GNOME-Autostart-enabled=true
-```
-
-- [ ] **Step 2: Makefile + nfpm**
-
-In `linux-dist`'s per-arch loop, build `cmd/tainer-menu` alongside `tainer` into `$(LINUX_STAGE)` with the same LDFLAGS. Add the four nfpm `contents` entries (binary 0755, desktop file twice 0644, icon 0644).
-
-- [ ] **Step 3: Verify the package**
-
-Run: `make linux-dist` then `dpkg-deb -c dist/build/tainer_*_amd64.deb | grep -E 'tainer-menu'`
-Expected: the four paths listed. (If `make linux-dist` needs the cyber-stack cross artifacts, run `make -C ../cyber-stack cross` first — engine code is unchanged.)
-
-- [ ] **Step 4: Commit**
-
-`git add Makefile packaging/linux && git commit -m "build: the Linux menu app rides in the deb with session autostart"`
-
-### Task 4: Doctor knows about the menu app on Linux
+### Task 5: Package it (.deb, Debian/Ubuntu)
 
 **Files:**
-- Modify: `pkg/tainer/doctor/platform_other.go` (or the linux check site — follow where `login item` is skipped off-darwin)
-- Test: `pkg/tainer/doctor/loginitem_linux_test.go` (new; plain `_test.go` with a path override if the check reads a fixed path — mirror how `loginitem_test.go` fakes darwin)
+- Create: `packaging/linux/tainer-menu.desktop`, `packaging/linux/tainer-menu-icon.png` (256×256 from `packaging/brand/` mark, committed)
+- Modify: `packaging/linux/nfpm.yaml`
+
+- [ ] **Step 1: Desktop entry** — `[Desktop Entry]` / `Type=Application` / `Name=tainer menu` / `Comment=Your pods, one click away` / `Exec=/opt/tainer/bin/tainer-menu` / `Icon=tainer-menu` / `Categories=Development;` / `X-GNOME-Autostart-enabled=true`.
+- [ ] **Step 2: nfpm contents** — binary → `/opt/tainer/bin/tainer-menu` 0755; desktop file → `/etc/xdg/autostart/tainer-menu.desktop` and `/usr/share/applications/tainer-menu.desktop` 0644; icon → `/usr/share/icons/hicolor/256x256/apps/tainer-menu.png` 0644. `recommends: [gnome-shell-ubuntu-extensions]` is wrong outside Ubuntu — add nothing; doctor owns the hint (Task 6).
+- [ ] **Step 3: Verify** — `make linux-dist` then `dpkg-deb -c dist/build/tainer_*_amd64.deb | grep tainer-menu` lists the four paths.
+- [ ] **Step 4: Commit** — `git commit -m "build: tainer menu in the deb with session autostart"`
+
+### Task 6: Doctor — menu app check on Linux
+
+**Files:**
+- Modify: the doctor login-item check site (follow where darwin's `login item` check lives; linux arm beside it)
+- Test: `pkg/tainer/doctor/loginitem_linux_test.go` (new; injected paths/exec so it runs on darwin)
 
 **Interfaces:**
-- Consumes: doctor `Result`/`add` plumbing; check name stays `login item` (dashboard TITLES maps it to "menu app" already).
-- Produces: on linux, `login item` → OK "menu app starts with your session" when `/etc/xdg/autostart/tainer-menu.desktop` exists, WARN "menu app won't start with your session" + hint "reinstalling the tainer package puts it back" when the binary exists but the autostart file is missing, SKIP "no menu app here" when neither exists. Paths come through an overridable var/Options field so tests use a temp dir.
+- Check name stays `login item` (dashboard TITLES already maps it to "menu app").
+- Produces on linux: SKIP "no menu app here" (binary absent); WARN "menu app won't start with your session" + hint "reinstalling the tainer package puts it back" (binary present, `/etc/xdg/autostart/tainer-menu.desktop` missing); on GNOME with the appindicator extension present-but-disabled: WARN "the menu icon has nowhere to appear" + hint "`tainer doctor --fix` turns the system tray on" — and `--fix` runs the same session-bus enable the menu app's self-heal uses (Task 2), then clears the self-heal marker so the app may heal again later; extension absent entirely (pure Debian GNOME): WARN with hint naming `gnome-shell-extension-appindicator` (installing packages is apt's job, not ours); otherwise OK "menu app starts with your session". Non-GNOME desktops skip the extension leg.
 
-- [ ] **Step 1: Write the failing test** (three cases above, temp-dir paths)
-- [ ] **Step 2: Run to verify it fails** — `go test ./pkg/tainer/doctor/ -run LoginItemLinux`
-- [ ] **Step 3: Implement the check** (compiled for linux and darwin, selected by a GOOS guard or injected paths, so the test runs on the dev Mac)
-- [ ] **Step 4: Run** `go test ./pkg/tainer/doctor/` — PASS
-- [ ] **Step 5: Commit** — `git commit -m "feat(doctor): the menu app's session autostart gets a check on Linux"`
+- [ ] **Step 1: Write the failing tests** — the five outcomes above, temp-dir paths + faked `gnome-extensions` output.
+- [ ] **Step 2: Verify fail** — `go test ./pkg/tainer/doctor/ -run LoginItemLinux`
+- [ ] **Step 3: Implement** — PASS, whole doctor package green.
+- [ ] **Step 4: Commit** — `git commit -m "feat(doctor): the menu app check learns Linux — autostart and the GNOME tray"`
 
-### Task 5: Laptop bring-up notes
+### Task 7: Laptop validation + bring-up notes
 
 **Files:**
-- Modify: `docs/superpowers/specs/2026-10-31-linux-bringup-checklist.md` (append a "menu app" section)
+- Modify: `docs/superpowers/specs/2026-10-31-linux-bringup-checklist.md` (append "menu app" section)
 
-- [ ] **Step 1: Append the manual checklist** — install the fresh .deb; KDE: icon appears natively; GNOME: needs the AppIndicator extension (`gnome-shell-extension-appindicator`) — name it as a known requirement, decide on laptop day whether the .deb should `Recommends:` it; verify the four icon states, pod actions, dashboard links, autostart after logout/login, dark and light trays, 17+ pods overflow row.
-- [ ] **Step 2: Commit** — `git commit -m "docs: menu app bring-up steps for laptop day"`
+- [ ] **Step 1: Append the checklist** — install the fresh .deb; enable `ubuntu-appindicators` (and confirm doctor's hint fires while disabled); icon shows the four states; left click opens the popup (anchoring note: Wayland places it, X11 anchors it); every row action works; failure notification appears (stop a pod underneath it); dashboard links open the browser; focus loss closes the popup; dark and light themes; autostart after logout/login; 0 pods and 20 pods.
+- [ ] **Step 2: Run it on the laptop over SSH where possible** (install, doctor, service state) and hands-on for the visual items; record results in the checklist.
+- [ ] **Step 3: Commit** — `git commit -m "docs: menu app bring-up results for Linux"`
 
 ---
 
 ## Self-review notes
 
-- Spec coverage: dropdown inventory (brand header, status line, pod rows with actions, dashboard row, doctor, quit, footer) → Tasks 1–2; watch-stream client → restored unchanged (Task 1); packaging → Task 3; "zero login/config, icon is there after install" → Task 3 autostart; four icon states → restored `icon.go` unchanged.
-- Deliberate deviations from the macOS dropdown, allowed by the spec's "toolkit is the builder's call": actions live in a submenu per pod (dbusmenu has no inline icon buttons), brand rows are text (no NSView equivalent), version sits in the header text rather than a chip.
-- Non-goal honoured: no new features beyond the inventory; the overflow row is the spec's named builder decision.
+- Spec coverage: dropdown inventory → Task 3 (popup mirrors MenuContent one to one — the spec's "design transfers one to one" is now literal); four icon states → Task 1 (restored renderer); watch client → Task 1 unchanged; zero-config install → Task 5 autostart; "shortcut, not a second dashboard" → viewmodel exposes only the inventory.
+- Known deviations, all platform-forced and flagged to Leni (2026-12-16): popup is compositor-placed on Wayland; GNOME needs the (Ubuntu-preinstalled) appindicator extension enabled — doctor hints, nothing auto-enables; right-click context menu is a Linux extra (SNI idiom).
+- Proportion: Tasks 1–2 restore tested code; Task 3 is the real build; CI (Task 4) exists because cgo ends mac-side cross-compiles — contained to the menu binary only.
