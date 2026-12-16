@@ -20,6 +20,8 @@ const (
 
 // The GNOME extensions that host tray icons: Ubuntu ships its own build,
 // Debian (and extensions.gnome.org) the upstream one. Either will do.
+// Twin of the menu app's self-heal list and fold in cmd/tainer-menu/trayheal.go;
+// keep the IDs, their order and the precedence in step.
 const (
 	ubuntuIndicatorUUID   = "ubuntu-appindicators@ubuntu.com"
 	upstreamIndicatorUUID = "appindicatorsupport@rgcjonas.gmail.com"

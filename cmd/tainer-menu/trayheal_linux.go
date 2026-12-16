@@ -36,9 +36,9 @@ func (g *gnomeBus) shell() dbus.BusObject {
 	return g.conn.Object("org.gnome.Shell.Extensions", "/org/gnome/Shell/Extensions")
 }
 
-func (g *gnomeBus) GetExtensionInfo() (extState, error) {
+func (g *gnomeBus) GetExtensionInfo(uuid string) (extState, error) {
 	var info map[string]dbus.Variant
-	err := g.shell().Call("org.gnome.Shell.Extensions.GetExtensionInfo", 0, appIndicatorUUID).Store(&info)
+	err := g.shell().Call("org.gnome.Shell.Extensions.GetExtensionInfo", 0, uuid).Store(&info)
 	if err != nil {
 		return extNotGnome, err
 	}
@@ -51,9 +51,9 @@ func (g *gnomeBus) GetExtensionInfo() (extState, error) {
 	return extDisabled, nil
 }
 
-func (g *gnomeBus) EnableExtension() error {
+func (g *gnomeBus) EnableExtension(uuid string) error {
 	var ok bool
-	if err := g.shell().Call("org.gnome.Shell.Extensions.EnableExtension", 0, appIndicatorUUID).Store(&ok); err != nil {
+	if err := g.shell().Call("org.gnome.Shell.Extensions.EnableExtension", 0, uuid).Store(&ok); err != nil {
 		return err
 	}
 	if !ok {
