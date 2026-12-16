@@ -21,6 +21,26 @@ func fileSum(t *testing.T, p string) string {
 	return hex.EncodeToString(s[:])
 }
 
+// notesFixtureRepo builds a tiny git repo whose log is exactly the given
+// subjects (oldest first), so the auto-summary tests never depend on this
+// repository's own history.
+func notesFixtureRepo(t *testing.T, subjects ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, b)
+		}
+	}
+	run("init", "-q")
+	for _, s := range subjects {
+		run("commit", "-q", "--allow-empty", "-m", s)
+	}
+	return dir
+}
+
 func TestReleaseFilesScript(t *testing.T) {
 	script, err := filepath.Abs("../../../scripts/release-files.sh")
 	if err != nil {
@@ -57,8 +77,9 @@ func TestReleaseFilesScript(t *testing.T) {
 	})
 
 	t.Run("empty notes are summarised from git", func(t *testing.T) {
+		repo := notesFixtureRepo(t, "build: 1.9.9", "feat: pods learn to juggle", "fix: dropped balls are caught")
 		cmd := exec.Command("bash", script, out)
-		cmd.Env = append(base, "RELEASE_NOTES=", "SKIP_SIGNATURE_CHECK=1")
+		cmd.Env = append(base, "RELEASE_NOTES=", "SKIP_SIGNATURE_CHECK=1", "NOTES_GIT_ROOT="+repo)
 		b, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("script failed: %v\n%s", err, b)
@@ -68,8 +89,22 @@ func TestReleaseFilesScript(t *testing.T) {
 		if err := json.Unmarshal(data, &l); err != nil {
 			t.Fatalf("does not parse: %v\n%s", err, data)
 		}
-		if !strings.HasPrefix(l.Tainer.Notes, "New in 2.0.0: ") || len(l.Tainer.Notes) < 20 {
+		if l.Tainer.Notes != "New in 2.0.0: dropped balls are caught; pods learn to juggle." {
 			t.Errorf("auto notes: %q", l.Tainer.Notes)
+		}
+	})
+
+	t.Run("an auto-summary over the card cap refuses and asks for notes", func(t *testing.T) {
+		long := "feat: " + strings.Repeat("a very long subject line ", 12)
+		repo := notesFixtureRepo(t, "build: 1.9.9", long)
+		cmd := exec.Command("bash", script, out)
+		cmd.Env = append(base, "RELEASE_NOTES=", "SKIP_SIGNATURE_CHECK=1", "NOTES_GIT_ROOT="+repo)
+		b, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("expected refusal over 220 chars, got: %s", b)
+		}
+		if !strings.Contains(string(b), "220") {
+			t.Errorf("refusal does not name the cap:\n%s", b)
 		}
 	})
 

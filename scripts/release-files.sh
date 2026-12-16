@@ -53,18 +53,20 @@ fi
 
 # Notes: given, or summarised from the commits since the previous release's
 # "build: <version>" commit (skipping build/chore/test/docs/ci subjects).
+# NOTES_GIT_ROOT points the summary at another repo — tests use a fixture.
+NOTES_GIT_ROOT="${NOTES_GIT_ROOT:-$ROOT}"
 if [[ -z "${RELEASE_NOTES:-}" ]]; then
     prev=""
     while IFS=' ' read -r hash subject; do
         [[ "$subject" == "build: $VERSION"* ]] && continue
         prev="$hash"
         break
-    done < <(git -C "$ROOT" log -n 50 --format='%H %s' --grep='^build: [0-9]' HEAD)
+    done < <(git -C "$NOTES_GIT_ROOT" log -n 50 --format='%H %s' --grep='^build: [0-9]' HEAD)
     if [[ -z "$prev" ]]; then
         echo "release-files: no previous build commit found; set RELEASE_NOTES" >&2
         exit 1
     fi
-    RELEASE_NOTES="New in $VERSION: $(git -C "$ROOT" log --no-merges --format='%s' "$prev..HEAD" \
+    RELEASE_NOTES="New in $VERSION: $(git -C "$NOTES_GIT_ROOT" log --no-merges --format='%s' "$prev..HEAD" \
         | grep -vE '^(build|chore|test|docs|ci)(\(|:)' \
         | sed -E 's/^[a-z]+(\([a-z-]+\))?: //; s/ \(tain-[0-9]+\)$//' \
         | head -12 | paste -sd ';' - | sed 's/;/; /g')."
