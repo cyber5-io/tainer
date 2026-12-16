@@ -168,3 +168,23 @@ Where each deferred or unverified item from the build ledger landed:
 | Linux test binaries compiled not executed | 14 |
 | Exit codes | Limitations, 16 |
 | One operator per host; restart outage window | Limitations, 9 |
+
+## Menu app bring-up (2026-12-16 branch linux-menu-app)
+
+Fresh deb staged at ~/tainer_1.6.8_amd64.deb on the laptop. Install with `sudo apt install -y ~/tainer_1.6.8_amd64.deb` (apt, not dpkg, so the GUI Recommends come along).
+
+Known deviations, by design: the pod list scrolls instead of paging; the tainer release row is a passive "update from your package manager" note (no Linux self-update yet); no "Restarting N pods…" resume header (its file is written only by the macOS self-update); the popup is compositor-placed on Wayland (no tray anchoring); the arm64 deb ships without the menu app until an arm64 build host exists; the menu binary needs Ubuntu 26.04-era glibc (built there — container build on an older base is the recorded fix).
+
+- [ ] Install the deb; `tainer doctor` shows the menu-app card (`login item` check) and the stack comes up.
+- [ ] With ubuntu-appindicators disabled (`gnome-extensions disable ubuntu-appindicators@ubuntu.com`): launch tainer-menu in the session — it enables the extension once, posts "tainer turned on the system tray so its icon has a home", and the icon appears. Disable it again, relaunch: it does NOT re-enable (marker respected); doctor warns and `tainer doctor --fix` turns it back on and clears the marker.
+- [ ] Icon states: dimmed (healthy, nothing running), full colour (pods running), pulsing (stop cyberstack.service briefly), red ✗ (leave it down over a minute). Restore.
+- [ ] Left click opens the popup; right click shows Open tainer / Run Doctor — check & heal / Quit tainer menu.
+- [ ] Popup next to the Mac app: header + version chip, status pill words, counts line, pod rows (name over domain, inline open/restart/stop/start/Manage), New Pod, Open Existing Project…, Open Control Dashboard, doctor row, Cyber5 footer. Dark and light (toggle the GNOME style; popup follows on reopen).
+- [ ] Wayland placement: note where the window appears; it must close on focus loss and on Esc; no zombie window; note any first-frame height flash.
+- [ ] Row actions work and reflect live state (start/stop from another terminal while the popup is open — rows flip without reopening).
+- [ ] Action failure notification: stop a pod underneath an action; the notification names the pod.
+- [ ] Updates: Check for updates spins and reports; a pod with an update shows its Update button; updating a RUNNING pod asks inline first (Cancel restores); bulk row appears with 2+ updates. A just-destroyed project may linger one frame as a stopped row (same on the Mac).
+- [ ] Open Existing Project: the portal picker opens (one at a time), picking a tainer project starts it with notifications; a non-project folder gets the "not a project" line. Check on GNOME; KDE when available.
+- [ ] 0 pods: empty state line. 20 pods: list scrolls, window height capped.
+- [ ] Autostart: log out and back in — the icon is there without launching anything.
+- [ ] Record results inline here; failures become fix rounds on the branch.
