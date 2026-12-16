@@ -82,7 +82,7 @@ func TestLoginItemLinuxTrayDisabled(t *testing.T) {
 }
 
 func TestLoginItemLinuxExtensionAbsent(t *testing.T) {
-	env, _ := linuxEnv(t, true, true, "GNOME", "", errors.New("exit status 1"), nil)
+	env, _ := linuxEnv(t, true, true, "GNOME", "", &exec.ExitError{}, nil)
 	r := runLinux(env, true)
 	if r.Status != StatusWarn || r.Detail != "the menu icon has nowhere to appear" || !strings.Contains(r.Hint, "gnome-shell-extension-appindicator") || r.Fixed {
 		t.Errorf("%+v", r)
@@ -111,6 +111,13 @@ func TestLoginItemLinuxNonGnomeSkipsTheExtension(t *testing.T) {
 
 func TestLoginItemLinuxNoGnomeExtensionsToolIsNotAbsent(t *testing.T) {
 	env, _ := linuxEnv(t, true, true, "GNOME", "", exec.ErrNotFound, nil)
+	if r := runLinux(env, false); r.Status != StatusOK {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestLoginItemLinuxGenericProbeErrorReportsOK(t *testing.T) {
+	env, _ := linuxEnv(t, true, true, "GNOME", "", errors.New("no session bus"), nil)
 	if r := runLinux(env, false); r.Status != StatusOK {
 		t.Errorf("%+v", r)
 	}
@@ -164,13 +171,21 @@ func TestLoginItemLinuxMarkerPathHonoursXDG(t *testing.T) {
 }
 
 func TestLoginItemLinuxCopyNeverNamesInternals(t *testing.T) {
-	for _, info := range []string{infoDisabled, infoEnabled} {
-		env, _ := linuxEnv(t, true, false, "GNOME", info, nil, nil)
-		r := runLinux(env, false)
+	outcomes := map[string]func() linuxMenuEnv{
+		"autostart": func() linuxMenuEnv { e, _ := linuxEnv(t, true, false, "GNOME", infoEnabled, nil, nil); return e },
+		"disabled":  func() linuxMenuEnv { e, _ := linuxEnv(t, true, true, "GNOME", infoDisabled, nil, nil); return e },
+		"absent":    func() linuxMenuEnv { e, _ := linuxEnv(t, true, true, "GNOME", "", &exec.ExitError{}, nil); return e },
+		"ok":        func() linuxMenuEnv { e, _ := linuxEnv(t, true, true, "GNOME", infoEnabled, nil, nil); return e },
+	}
+	for name, mk := range outcomes {
+		r := runLinux(mk(), false)
+		if r.Detail == "" {
+			t.Errorf("%s: empty result %+v", name, r)
+		}
 		text := strings.ToLower(r.Detail + " " + r.Hint)
 		for _, w := range []string{"podman", "docker", "engine", " vm", "container"} {
 			if strings.Contains(text, w) {
-				t.Errorf("%q in %q", w, text)
+				t.Errorf("%s: %q in %q", name, w, text)
 			}
 		}
 	}

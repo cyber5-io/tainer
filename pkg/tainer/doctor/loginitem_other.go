@@ -2,7 +2,7 @@
 
 package doctor
 
-// The menu app and its login item exist on macOS only.
+// The macOS login item exists on macOS only; Linux has its own menu check.
 const loginItemApplies = false
 
 func macOSMajor() int { return 0 }

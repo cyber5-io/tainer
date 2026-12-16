@@ -59,15 +59,18 @@ const (
 	trayMissing
 )
 
-// trayExtension reads `gnome-extensions info`. A missing CLI or output it
-// can't read is unknown, never a warning.
+// trayExtension reads `gnome-extensions info`. Anything it can't
+// read is unknown, never a warning.
 func trayExtension(ctx context.Context, env linuxMenuEnv) trayState {
 	out, err := env.Ext(ctx, "info", appIndicatorUUID)
 	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return trayUnknown
+		// Only a clean non-zero exit means the extension isn't installed;
+		// a timeout, no session bus or a missing CLI is just unknown.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return trayMissing
 		}
-		return trayMissing
+		return trayUnknown
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), ":")
