@@ -18,10 +18,12 @@
     dst: /usr/share/icons/hicolor/256x256/apps/tainer-menu.png
     file_info:
       mode: 0644
-# Only graphical sessions run the menu, so these are recommended, not required:
-# a headless server never pulls X11 in. libgles2 and libvulkan1 are loaded at
-# runtime by Gio (dlopen), so they are absent from the binary's NEEDED list on purpose.
-recommends:
+# The menu's GUI libraries are suggested, not recommended: apt installs
+# Recommends by default, which would drag X11 and Mesa onto every headless
+# server. Desktops already ship all of these, so Suggests only documents them.
+# libgles2 and libvulkan1 are loaded at runtime by Gio (dlopen), so they are
+# absent from the binary's NEEDED list on purpose.
+suggests:
   - libegl1
   - libgles2
   - libvulkan1

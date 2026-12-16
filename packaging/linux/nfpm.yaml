@@ -14,7 +14,7 @@ depends:
 scripts:
   postinstall: packaging/linux/postinst.sh
 # Keep `contents:` the last key: linux-dist appends nfpm-menu.yaml.in (more
-# contents entries plus recommends) to a copy of this file when the tray app
+# contents entries plus suggests) to a copy of this file when the tray app
 # is staged for the arch.
 contents:
   # Must match LINUX_STAGE in the Makefile (nfpm does not expand env here).

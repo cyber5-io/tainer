@@ -22,6 +22,10 @@ func linuxEnv(t *testing.T, binary, autostart bool, desktop string, info string,
 		Autostart: filepath.Join(dir, "tainer-menu.desktop"),
 		Marker:    filepath.Join(dir, "cfg", "tainer", "tray-enabled"),
 		Desktop:   desktop,
+		Graphical: true,
+		HostRegistered: func(context.Context) (bool, error) {
+			return false, nil
+		},
 	}
 	if binary {
 		os.WriteFile(env.Binary, nil, 0o755)
@@ -30,13 +34,12 @@ func linuxEnv(t *testing.T, binary, autostart bool, desktop string, info string,
 		os.WriteFile(env.Autostart, nil, 0o644)
 	}
 	calls := &[]extCall{}
-	env.Ext = func(_ context.Context, args ...string) ([]byte, error) {
-		*calls = append(*calls, extCall{args})
-		if args[0] == "enable" {
-			return nil, enableErr
-		}
-		return []byte(info), infoErr
-	}
+	// info/infoErr answer for Ubuntu's extension; the upstream one is absent
+	// unless a test says otherwise.
+	env.Ext = extFake(calls, map[string]extReply{
+		ubuntuIndicatorUUID:   {info, infoErr},
+		upstreamIndicatorUUID: {"", &exec.ExitError{}},
+	}, enableErr)
 	return env, calls
 }
 
@@ -187,6 +190,138 @@ func TestLoginItemLinuxCopyNeverNamesInternals(t *testing.T) {
 			if strings.Contains(text, w) {
 				t.Errorf("%s: %q in %q", name, w, text)
 			}
+		}
+	}
+}
+
+type extReply struct {
+	out string
+	err error
+}
+
+func extFake(calls *[]extCall, replies map[string]extReply, enableErr error) func(context.Context, ...string) ([]byte, error) {
+	return func(_ context.Context, args ...string) ([]byte, error) {
+		*calls = append(*calls, extCall{args})
+		if args[0] == "enable" {
+			return nil, enableErr
+		}
+		r := replies[args[1]]
+		return []byte(r.out), r.err
+	}
+}
+
+const upstreamDisabled = "appindicatorsupport@rgcjonas.gmail.com\n  Name: AppIndicator and KStatusNotifierItem Support\n  Enabled: No\n  State: INITIALIZED\n"
+const upstreamEnabled = "appindicatorsupport@rgcjonas.gmail.com\n  Name: AppIndicator and KStatusNotifierItem Support\n  Enabled: Yes\n  State: ACTIVE\n"
+
+func enabledIDs(calls []extCall) []string {
+	var ids []string
+	for _, c := range calls {
+		if len(c.args) == 2 && c.args[0] == "enable" {
+			ids = append(ids, c.args[1])
+		}
+	}
+	return ids
+}
+
+func TestLoginItemLinuxARegisteredTrayHostIsEnoughOnItsOwn(t *testing.T) {
+	env, calls := linuxEnv(t, true, true, "GNOME", infoDisabled, nil, nil)
+	env.HostRegistered = func(context.Context) (bool, error) { return true, nil }
+	r := runLinux(env, true)
+	if r.Status != StatusOK || r.Detail != "menu app starts with your session" || r.Fixed || len(*calls) != 0 {
+		t.Errorf("%+v calls=%v", r, *calls)
+	}
+}
+
+func TestLoginItemLinuxAnUnreachableBusFallsBackToTheExtensions(t *testing.T) {
+	env, _ := linuxEnv(t, true, true, "GNOME", infoDisabled, nil, nil)
+	env.HostRegistered = func(context.Context) (bool, error) { return false, errors.New("no session bus") }
+	if r := runLinux(env, false); r.Status != StatusWarn || r.Detail != "the menu icon has nowhere to appear" {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestLoginItemLinuxDebiansExtensionEnabledIsOK(t *testing.T) {
+	env, _ := linuxEnv(t, true, true, "GNOME", "", &exec.ExitError{}, nil)
+	calls := &[]extCall{}
+	env.Ext = extFake(calls, map[string]extReply{
+		ubuntuIndicatorUUID:   {"", &exec.ExitError{}},
+		upstreamIndicatorUUID: {upstreamEnabled, nil},
+	}, nil)
+	if r := runLinux(env, false); r.Status != StatusOK || r.Detail != "menu app starts with your session" {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestLoginItemLinuxDebiansExtensionDisabledIsFixedInPlace(t *testing.T) {
+	env, _ := linuxEnv(t, true, true, "GNOME", "", &exec.ExitError{}, nil)
+	calls := &[]extCall{}
+	env.Ext = extFake(calls, map[string]extReply{
+		ubuntuIndicatorUUID:   {"", &exec.ExitError{}},
+		upstreamIndicatorUUID: {upstreamDisabled, nil},
+	}, nil)
+	if r := runLinux(env, false); r.Status != StatusWarn || r.Hint != "`tainer doctor --fix` turns the system tray on" {
+		t.Errorf("without --fix: %+v", r)
+	}
+	*calls = nil
+	r := runLinux(env, true)
+	if r.Status != StatusOK || !r.Fixed {
+		t.Errorf("with --fix: %+v", r)
+	}
+	if ids := enabledIDs(*calls); len(ids) != 1 || ids[0] != upstreamIndicatorUUID {
+		t.Errorf("enabled %v, want the one that is installed", ids)
+	}
+}
+
+func TestLoginItemLinuxEitherExtensionOnMeansNoSecondTray(t *testing.T) {
+	// Ubuntu's own switched off, upstream's working: the icon has a home.
+	env, calls := linuxEnv(t, true, true, "ubuntu:GNOME", infoDisabled, nil, nil)
+	env.Ext = extFake(calls, map[string]extReply{
+		ubuntuIndicatorUUID:   {infoDisabled, nil},
+		upstreamIndicatorUUID: {upstreamEnabled, nil},
+	}, nil)
+	r := runLinux(env, true)
+	if r.Status != StatusOK || r.Fixed || len(enabledIDs(*calls)) != 0 {
+		t.Errorf("%+v enabled=%v", r, enabledIDs(*calls))
+	}
+}
+
+func TestLoginItemLinuxFixPrefersUbuntusExtensionWhenBothAreOff(t *testing.T) {
+	env, calls := linuxEnv(t, true, true, "ubuntu:GNOME", infoDisabled, nil, nil)
+	env.Ext = extFake(calls, map[string]extReply{
+		ubuntuIndicatorUUID:   {infoDisabled, nil},
+		upstreamIndicatorUUID: {upstreamDisabled, nil},
+	}, nil)
+	r := runLinux(env, true)
+	if ids := enabledIDs(*calls); r.Status != StatusOK || len(ids) != 1 || ids[0] != ubuntuIndicatorUUID {
+		t.Errorf("%+v enabled=%v", r, ids)
+	}
+}
+
+func TestLoginItemLinuxNoGraphicalSessionMeansNoCard(t *testing.T) {
+	env, calls := linuxEnv(t, true, true, "", infoDisabled, nil, nil)
+	env.Graphical = false
+	d := &run{}
+	d.checkMenuLinux(context.Background(), env)
+	if len(d.report.Results) != 0 || len(*calls) != 0 {
+		t.Errorf("a server without a desktop gets no card: %+v", d.report.Results)
+	}
+}
+
+func TestGraphicalSession(t *testing.T) {
+	cases := []struct {
+		env  map[string]string
+		want bool
+	}{
+		{map[string]string{}, false},
+		{map[string]string{"XDG_SESSION_TYPE": "tty"}, false},
+		{map[string]string{"XDG_SESSION_TYPE": "wayland"}, true},
+		{map[string]string{"XDG_SESSION_TYPE": "x11"}, true},
+		{map[string]string{"DISPLAY": ":0"}, true},
+		{map[string]string{"XDG_SESSION_TYPE": "tty", "WAYLAND_DISPLAY": "wayland-0"}, true},
+	}
+	for _, c := range cases {
+		if got := graphicalSession(func(k string) string { return c.env[k] }); got != c.want {
+			t.Errorf("%v: got %v", c.env, got)
 		}
 	}
 }
