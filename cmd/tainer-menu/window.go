@@ -23,10 +23,14 @@ const popupWidth = unit.Dp(340)
 // toggle is that same click and must not reopen it.
 const reopenGuard = 400 * time.Millisecond
 
+// popup.w is touched from other goroutines only through Invalidate, the
+// one Window method Gio makes safe for that; a close asked from the tray
+// is a flag the window's own loop acts on.
 var popup struct {
-	mu       sync.Mutex
-	w        *gioapp.Window
-	closedAt time.Time
+	mu        sync.Mutex
+	w         *gioapp.Window
+	closedAt  time.Time
+	wantClose bool
 }
 
 func init() {
@@ -40,14 +44,29 @@ func togglePopup(a *app) {
 	if w == nil && time.Since(popup.closedAt) >= reopenGuard {
 		w = new(gioapp.Window)
 		popup.w = w
+		popup.wantClose = false
 		popup.mu.Unlock()
 		go runPopup(a, w)
 		return
 	}
+	if w != nil {
+		popup.wantClose = true
+	}
 	popup.mu.Unlock()
 	if w != nil {
-		w.Perform(system.ActionClose)
+		w.Invalidate()
 	}
+}
+
+// takeClose reports, once, whether the tray asked w to close.
+func takeClose(w *gioapp.Window) bool {
+	popup.mu.Lock()
+	defer popup.mu.Unlock()
+	if popup.w != w || !popup.wantClose {
+		return false
+	}
+	popup.wantClose = false
+	return true
 }
 
 func invalidatePopup() {
@@ -84,22 +103,25 @@ func runPopup(a *app, w *gioapp.Window) {
 			gtx := gioapp.NewContext(&ops, e)
 			v.layout(gtx)
 			e.Frame(gtx.Ops)
+			if takeClose(w) {
+				w.Perform(system.ActionClose)
+			}
 		}
 	}
 }
 
-// prefersDark asks the desktop portal for the color scheme; dark when it
+// prefersDark asks the desktop portal for the color scheme; light when it
 // can't say.
 func prefersDark() bool {
 	conn, err := dbus.SessionBus()
 	if err != nil {
-		return true
+		return false
 	}
 	obj := conn.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
 	var v dbus.Variant
 	if obj.Call("org.freedesktop.portal.Settings.ReadOne", 0, "org.freedesktop.appearance", "color-scheme").Store(&v) != nil &&
 		obj.Call("org.freedesktop.portal.Settings.Read", 0, "org.freedesktop.appearance", "color-scheme").Store(&v) != nil {
-		return true
+		return false
 	}
 	val := v.Value()
 	for {

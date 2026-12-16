@@ -14,6 +14,7 @@ const (
 	linkTainer    = "https://tainer.dev/go/tainerapp"
 	linkCyber5    = "https://cyber5.io/go/tainerapp"
 	linkDashboard = "https://my.tainer.me"
+	linkNewPod    = "https://my.tainer.me/new"
 )
 
 func browseURL(domain string) string { return "https://" + domain }
@@ -246,8 +247,9 @@ func countSegments(line string) []countSegment {
 func isDigit(b byte) bool { return b >= '0' && b <= '9' }
 
 // schemeIsDark reads the desktop portal's color-scheme value (1 prefers
-// dark, 2 prefers light, 0 no preference). Anything but light is dark.
+// dark, 2 prefers light, 0 no preference). Only an explicit dark is dark:
+// stock GNOME and KDE are light and report 0.
 func schemeIsDark(v any) bool {
 	n, ok := v.(uint32)
-	return !ok || n != 2
+	return ok && n == 1
 }

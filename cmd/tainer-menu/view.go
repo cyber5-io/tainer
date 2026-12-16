@@ -16,6 +16,7 @@ import (
 	"gioui.org/font/gofont"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -123,6 +124,7 @@ var (
 	iconManage    = mustIcon(icons.ImageTune)
 	iconPod       = mustIcon(icons.ContentArchive)
 	iconDashboard = mustIcon(icons.NavigationApps)
+	iconNewPod    = mustIcon(icons.ContentAddCircleOutline)
 	iconPulse     = mustIcon(icons.ActionTimeline)
 	iconCheck     = mustIcon(icons.ActionCheckCircle)
 	iconWarning   = mustIcon(icons.AlertWarning)
@@ -176,10 +178,10 @@ type popupView struct {
 	tainer paint.ImageOp
 	cyber5 paint.ImageOp
 
-	header, footer, dashboard, doctor, quit widget.Clickable
-	list                                    widget.List
-	rows                                    map[string]*rowWidgets
-	height                                  unit.Dp // last height asked of the window
+	header, footer, newPod, dashboard, doctor, quit widget.Clickable
+	list                                            widget.List
+	rows                                            map[string]*rowWidgets
+	height                                          unit.Dp // last height asked of the window
 }
 
 func newPopupView(a *app, w *gioapp.Window, dark bool) *popupView {
@@ -224,6 +226,9 @@ func (v *popupView) layout(gtx layout.Context) {
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.podList(gtx, vs) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.divider(gtx, 6) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return v.menuItem(gtx, &v.newPod, iconNewPod, "New Pod", v.pal.menuItemText, font.Medium, false, vs.DashboardHelp == "")
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return v.menuItem(gtx, &v.dashboard, iconDashboard, "Open Control Dashboard", v.pal.teal, font.SemiBold, false, vs.DashboardHelp == "")
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -250,6 +255,11 @@ func (v *popupView) handleClicks(gtx layout.Context, vs viewState) {
 	}
 	for v.footer.Clicked(gtx) {
 		openURL(linkCyber5)
+	}
+	for v.newPod.Clicked(gtx) {
+		if vs.DashboardHelp == "" {
+			openURL(linkNewPod)
+		}
 	}
 	for v.dashboard.Clicked(gtx) {
 		if vs.DashboardHelp == "" {
@@ -452,6 +462,8 @@ func (v *popupView) podRowContent(gtx layout.Context, r podRow, rw *rowWidgets) 
 	if r.Busy {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(24), gtx.Dp(24)))
+			defer clip.Rect{Max: gtx.Constraints.Min}.Push(gtx.Ops).Pop()
+			semantic.LabelOp(r.Working).Add(gtx.Ops)
 			return layout.UniformInset(4).Layout(gtx, material.LoaderStyle{Color: v.pal.teal}.Layout)
 		}))
 	} else {

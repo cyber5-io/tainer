@@ -234,3 +234,35 @@ echo '{"checks":[{"name":"dns","status":"fail","detail":"no answer"}],"healthy":
 		t.Fatalf("one banner per run: %q", n)
 	}
 }
+
+func TestRunActionCancelledRunIsSilent(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cli := fakeCLI(t, `sleep 5`)
+	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
+	if err := runAction(ctx, cli, "start", "blog"); err != nil {
+		t.Fatalf("a run cut short by quitting is not a failure to report, got %v", err)
+	}
+}
+
+func TestRunActionSurvivesAnOversizedLine(t *testing.T) {
+	// 2 MiB on one line overflows the scanner; the rest must still drain so Wait returns.
+	cli := fakeCLI(t, `head -c 2097152 /dev/zero | tr '\0' 'x'; echo; head -c 1048576 /dev/zero | tr '\0' 'y'; echo
+echo '{"v":1,"error":{"code":"x","message":"late"}}'; exit 1`)
+	done := make(chan error, 1)
+	go func() { done <- runAction(context.Background(), cli, "start", "blog") }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the exit status still counts")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("runAction hung on a full pipe")
+	}
+}
+
+func TestRunActionStderrTailIsRuneSafe(t *testing.T) {
+	err := runAction(context.Background(), fakeCLI(t, `printf 'é%.0s' $(seq 1 300) >&2; exit 1`), "start", "blog")
+	if err == nil || err.Error() != "blog: "+strings.Repeat("é", 200) {
+		t.Fatalf("got %q", err)
+	}
+}

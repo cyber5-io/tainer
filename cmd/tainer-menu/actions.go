@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -99,7 +100,13 @@ func runCLI(ctx context.Context, cli string, args []string, isDoctor bool) ([]st
 	for sc.Scan() {
 		lines = append(lines, sc.Text())
 	}
+	// A line past the scanner's limit stops it; drain the rest so the child
+	// never blocks on a full pipe.
+	_, _ = io.Copy(io.Discard, out)
 	waitErr := cmd.Wait()
+	if ctx.Err() != nil {
+		return lines, "" // cut short by quitting: nothing to report
+	}
 	for _, line := range lines {
 		var env struct {
 			Error *struct {
@@ -126,8 +133,8 @@ func runCLI(ctx context.Context, cli string, args []string, isDoctor bool) ([]st
 		}
 	}
 	if tail := strings.TrimSpace(stderr.String()); tail != "" {
-		if len(tail) > 200 {
-			tail = tail[len(tail)-200:]
+		if r := []rune(tail); len(r) > 200 {
+			tail = string(r[len(r)-200:])
 		}
 		return lines, tail
 	}
