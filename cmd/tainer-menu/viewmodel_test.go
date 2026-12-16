@@ -394,3 +394,14 @@ func TestViewModelConfirmAsksAboutRunningPods(t *testing.T) {
 		t.Fatalf("no question, no line: %q", v.Confirm)
 	}
 }
+
+func TestViewModelConfirmTakesTheUpdateRowsPlace(t *testing.T) {
+	asking := buildView(snapshot{Engine: "healthy", TainerUpdate: "1.7.0", Confirm: []string{"blog"}})
+	if asking.TainerNote != "" || asking.Confirm == "" {
+		t.Fatalf("the question replaces the update rows: %+v", asking)
+	}
+	answered := buildView(snapshot{Engine: "healthy", TainerUpdate: "1.7.0"})
+	if answered.TainerNote == "" || answered.Confirm != "" {
+		t.Fatalf("an answer restores them: %+v", answered)
+	}
+}

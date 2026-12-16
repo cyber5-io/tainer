@@ -246,7 +246,10 @@ func buildView(s snapshot) viewState {
 		v.Empty = "No pods yet"
 	}
 	v.Doctor = buildDoctorRow(s.Doctor)
-	if s.TainerUpdate != "" {
+	// An unanswered restart question takes the update rows' place.
+	if s.Confirm != nil {
+		v.Confirm = podsWarning(s.Confirm)
+	} else if s.TainerUpdate != "" {
 		v.TainerNote = "tainer " + s.TainerUpdate + " is out — update from your package manager"
 	}
 	v.Check = buildCheckRow(s.Checking, s.CheckOutcome)
@@ -255,9 +258,6 @@ func buildView(s snapshot) viewState {
 	if len(v.Rows) > 0 && (len(s.PodUpdates) >= 2 || s.Bulk.Running || s.Bulk.Outcome != nil) {
 		b := buildBulkRow(s.Bulk)
 		v.Bulk = &b
-	}
-	if s.Confirm != nil {
-		v.Confirm = podsWarning(s.Confirm)
 	}
 	return v
 }

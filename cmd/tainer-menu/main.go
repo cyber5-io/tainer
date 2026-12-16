@@ -135,6 +135,7 @@ func onReady(ctx context.Context) {
 	go a.runListLoop(ctx)
 	go a.runUpdateLoop(ctx)
 	// Safety net for an update that was interrupted: bring back the pods it stopped.
+	// The Mac's "Restarting N pods…" header reads the resume file, which only its self-update writes; revisit when Linux updates itself.
 	go a.runResume()
 }
 
