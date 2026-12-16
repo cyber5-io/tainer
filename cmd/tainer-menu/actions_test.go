@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/godbus/dbus/v5"
 )
 
 // argsCLI is a fake CLI that records its arguments to a file and then runs body.
@@ -274,4 +276,78 @@ func readArgsMaybe(path string) []string {
 		return nil
 	}
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// Quitting the menu must not cut a user's action short: an update stopped
+// halfway leaves the pod down until the next launch.
+func TestQuitLeavesARunningActionToFinish(t *testing.T) {
+	record(t)
+	dir := t.TempDir()
+	gate, finished := filepath.Join(dir, "go"), filepath.Join(dir, "finished")
+	for len(wake) > 0 {
+		<-wake
+	}
+	ctx, quit := context.WithCancel(context.Background())
+	a := &app{ctx: ctx, cli: fakeCLI(t, `while [ ! -e `+gate+` ]; do sleep 0.02; done
+touch `+finished)}
+	a.perform(actStart, "blog")
+	waitFor(t, "row busy", func() bool { return a.snapshot().Busy["blog"] })
+	quit()
+	time.Sleep(100 * time.Millisecond)
+	if err := os.WriteFile(gate, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "action to finish", func() bool { return len(wake) == 1 })
+	<-wake
+	if _, err := os.Stat(finished); err != nil {
+		t.Fatal("quitting killed the action before it finished")
+	}
+}
+
+// A child that outlives the menu must not die writing its next line into
+// a pipe nobody reads any more.
+func TestCLIOutputDoesNotGoThroughAPipe(t *testing.T) {
+	r := execCLI(context.Background(), fakeCLI(t, `if [ -p /dev/stdout ]; then echo pipe; else echo file; fi
+if [ -p /dev/stderr ]; then echo pipe >&2; else echo file >&2; fi`), nil, "")
+	if !r.ran || strings.Join(r.lines, " ") != "file" || strings.TrimSpace(r.stderr) != "file" {
+		t.Fatalf("stdout %q stderr %q", r.lines, r.stderr)
+	}
+}
+
+func TestAnActionWakesTheWatch(t *testing.T) {
+	record(t)
+	for len(wake) > 0 {
+		<-wake
+	}
+	a := &app{ctx: context.Background(), cli: fakeCLI(t, `echo '{"v":1}'`)}
+	a.perform(actStart, "blog")
+	waitFor(t, "action to finish", func() bool { return !a.snapshot().Busy["blog"] })
+	waitFor(t, "watch woken", func() bool { return len(wake) == 1 })
+	<-wake
+}
+
+func TestNotificationArgs(t *testing.T) {
+	args := notificationArgs("blog: <b>disk</b> & more")
+	if len(args) != 8 {
+		t.Fatalf("Notify takes 8 arguments, got %d", len(args))
+	}
+	if args[0] != "tainer" || args[2] != "tainer-menu" || args[3] != "tainer" {
+		t.Errorf("app name/icon/title: %q %q %q", args[0], args[2], args[3])
+	}
+	if args[4] != "blog: &lt;b&gt;disk&lt;/b&gt; &amp; more" {
+		t.Errorf("body not escaped: %q", args[4])
+	}
+	hints, _ := args[6].(map[string]dbus.Variant)
+	if v, ok := hints["desktop-entry"]; !ok || v.Value() != "tainer-menu" {
+		t.Errorf("desktop-entry hint: %v", hints)
+	}
+}
+
+func TestRunActionThatRunsTooLongSaysSo(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	err := runAction(ctx, fakeCLI(t, `sleep 5`), "start", "blog")
+	if err == nil || err.Error() != "blog: "+tookTooLong {
+		t.Fatalf("got %v", err)
+	}
 }

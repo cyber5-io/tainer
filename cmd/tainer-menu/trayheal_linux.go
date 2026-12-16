@@ -63,6 +63,5 @@ func (g *gnomeBus) EnableExtension() error {
 }
 
 func (g *gnomeBus) Notify(body string) error {
-	n := g.conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
-	return n.Call("org.freedesktop.Notifications.Notify", 0, "tainer", uint32(0), "", "tainer", body, []string{}, map[string]dbus.Variant{}, int32(-1)).Err
+	return sendNotification(g.conn, body)
 }

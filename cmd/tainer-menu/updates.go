@@ -248,11 +248,14 @@ func (a *app) updateOne(pod string) bool {
 	a.busy[pod] = true
 	a.mu.Unlock()
 	onStateChanged()
-	_, msg := runCLI(a.ctx, a.cli, []string{"update", target, "--json"}, false)
+	ctx, cancel := actionContext()
+	_, msg := runCLI(ctx, a.cli, []string{"update", target, "--json"}, false)
+	cancel()
 	a.mu.Lock()
 	delete(a.busy, pod)
 	a.mu.Unlock()
 	onStateChanged()
+	wakeWatch()
 	if msg != "" {
 		notify(pod + ": " + msg)
 		return false

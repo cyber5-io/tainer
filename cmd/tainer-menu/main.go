@@ -123,7 +123,7 @@ func onReady(ctx context.Context) {
 	systray.SetOnTapped(func() { openPopup(a) })
 	open := systray.AddMenuItem("Open tainer", "")
 	doctor := systray.AddMenuItem("Run Doctor — check & heal", "")
-	quit := systray.AddMenuItem("Quit tainer menu", "")
+	quit := systray.AddMenuItem("Quit Tainer Menu", "")
 	go func() {
 		for range open.ClickedCh {
 			openPopup(a)
@@ -260,7 +260,13 @@ func (a *app) setState(s appState) {
 				case <-stop:
 					return
 				case <-t.C:
-					a.setBarIcon(a.icons.recover_[i%len(a.icons.recover_)], a.icons.spinnerTemplate)
+					// A tick can win the select after setState has already
+					// moved on; paint only while this spinner is still current.
+					a.mu.Lock()
+					if a.stopSpinner == stop {
+						a.setBarIcon(a.icons.recover_[i%len(a.icons.recover_)], a.icons.spinnerTemplate)
+					}
+					a.mu.Unlock()
 					i++
 				}
 			}

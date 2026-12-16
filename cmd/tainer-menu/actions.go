@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -86,39 +85,72 @@ type cliRun struct {
 }
 
 // execCLI runs the CLI in dir ("" for the menu's own) and collects its
-// stdout lines, stderr and exit status.
+// stdout lines, stderr and exit status. Output goes to unlinked temp files
+// rather than pipes: a child still running when the menu quits would die
+// on its next write into a pipe nobody reads.
 func execCLI(ctx context.Context, cli string, args []string, dir string) cliRun {
-	cmd := exec.CommandContext(ctx, cli, args...)
-	cmd.Dir = dir
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.StdoutPipe()
+	out, err := unlinkedTemp()
 	if err != nil {
 		return cliRun{}
 	}
-	if err := cmd.Start(); err != nil {
+	defer out.Close()
+	errOut, err := unlinkedTemp()
+	if err != nil {
 		return cliRun{}
 	}
-	var lines []string
-	sc := bufio.NewScanner(out)
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	for sc.Scan() {
-		lines = append(lines, sc.Text())
-	}
-	// A line past the scanner's limit stops it; drain the rest so the child
-	// never blocks on a full pipe.
-	_, _ = io.Copy(io.Discard, out)
-	waitErr := cmd.Wait()
-	r := cliRun{lines: lines, stderr: stderr.String(), ran: true}
+	defer errOut.Close()
+	cmd := exec.CommandContext(ctx, cli, args...)
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = out, errOut
+	waitErr := cmd.Run()
 	var exit *exec.ExitError
+	r := cliRun{ran: true}
 	switch {
 	case waitErr == nil:
 	case errors.As(waitErr, &exit):
 		r.code = exit.ExitCode()
 	default:
-		r.ran = false
+		return cliRun{}
+	}
+	if _, err := out.Seek(0, io.SeekStart); err == nil {
+		sc := bufio.NewScanner(out)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		for sc.Scan() {
+			r.lines = append(r.lines, sc.Text())
+		}
+	}
+	if _, err := errOut.Seek(0, io.SeekStart); err == nil {
+		b, _ := io.ReadAll(errOut)
+		r.stderr = string(b)
 	}
 	return r
+}
+
+// unlinkedTemp is a scratch file already gone from the directory, so
+// nothing is left behind however the menu exits.
+func unlinkedTemp() (*os.File, error) {
+	f, err := os.CreateTemp("", "tainer-menu-")
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Remove(f.Name())
+	return f, nil
+}
+
+// actionTimeout bounds a user's action. Generous on purpose: an update
+// pulls images and can take a while on a slow line.
+const actionTimeout = time.Hour
+
+// tookTooLong is reported when an action ran into actionTimeout.
+const tookTooLong = "ran for over an hour, so the menu stopped it — Doctor has the details"
+
+// actionContext is what a user's action runs under: not the app's context,
+// so Quit leaves it alone. Quitting the menu shouldn't stop a pod halfway
+// through an update; the child carries on after the menu exits (its
+// output goes to files, not pipes) and the watch stream shows the result
+// at the next launch. The Mac app quits the same way.
+func actionContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), actionTimeout)
 }
 
 // runCLI runs the CLI and returns its stdout lines and a failure message
@@ -130,8 +162,11 @@ func runCLI(ctx context.Context, cli string, args []string, isDoctor bool) ([]st
 	}
 	r := execCLI(ctx, cli, args, "")
 	lines := r.lines
-	if ctx.Err() != nil {
-		return lines, "" // cut short by quitting: nothing to report
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return lines, tookTooLong
+	case ctx.Err() != nil:
+		return lines, "" // cancelled on purpose: nothing to report
 	}
 	for _, line := range lines {
 		var env struct {
@@ -253,11 +288,14 @@ func (a *app) perform(act podAction, pod string) {
 	a.mu.Unlock()
 	onStateChanged()
 	go func() {
-		err := runAction(a.ctx, a.cli, act.verb(), pod)
+		ctx, cancel := actionContext()
+		defer cancel()
+		err := runAction(ctx, a.cli, act.verb(), pod)
 		a.mu.Lock()
 		delete(a.busy, pod)
 		a.mu.Unlock()
 		onStateChanged()
+		wakeWatch()
 		if err != nil {
 			notify(err.Error())
 		}
@@ -278,11 +316,14 @@ func (a *app) runDoctor() {
 	a.mu.Unlock()
 	onStateChanged()
 	go func() {
-		o, err := runDoctor(a.ctx, a.cli)
+		ctx, cancel := actionContext()
+		o, err := runDoctor(ctx, a.cli)
+		cancel()
 		a.mu.Lock()
 		a.doctor = doctorRun{Done: &o}
 		a.mu.Unlock()
 		onStateChanged()
+		wakeWatch()
 		if err != nil {
 			notify(err.Error())
 		}
@@ -304,11 +345,28 @@ func (a *app) runDoctor() {
 func postNotification(body string) {
 	conn, err := dbus.SessionBus()
 	if err == nil {
-		obj := conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
-		err = obj.Call("org.freedesktop.Notifications.Notify", 0,
-			"tainer", uint32(0), "", "Tainer", body, []string{}, map[string]dbus.Variant{}, int32(-1)).Err
+		err = sendNotification(conn, body)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "tainer-menu: "+body)
+	}
+}
+
+func sendNotification(conn *dbus.Conn, body string) error {
+	obj := conn.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
+	return obj.Call("org.freedesktop.Notifications.Notify", 0, notificationArgs(body)...).Err
+}
+
+// markupEscaper: most notification servers read the body as markup, and a
+// stderr tail can carry < or &.
+var markupEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// notificationArgs are Notify's eight arguments: app name, replaces id,
+// icon, title, body, actions, hints, timeout. The icon and desktop-entry
+// hint let the desktop show tainer's own icon.
+func notificationArgs(body string) []any {
+	return []any{
+		"tainer", uint32(0), "tainer-menu", "tainer", markupEscaper.Replace(body),
+		[]string{}, map[string]dbus.Variant{"desktop-entry": dbus.MakeVariant("tainer-menu")}, int32(-1),
 	}
 }

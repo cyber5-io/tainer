@@ -131,9 +131,13 @@ func (a *app) openProject(folder string) {
 		return
 	}
 	notify("Starting " + label + "…")
-	r := execCLI(a.ctx, a.cli, []string{"start", "--plain"}, folder)
+	ctx, cancel := actionContext()
+	defer cancel()
+	r := execCLI(ctx, a.cli, []string{"start", "--plain"}, folder)
+	wakeWatch()
 	switch {
-	case a.ctx.Err() != nil:
+	case ctx.Err() != nil:
+		notify(label + ": " + tookTooLong)
 	case !r.ran:
 		notify(label + ": could not run tainer")
 	case r.code != 0:
