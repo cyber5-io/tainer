@@ -579,9 +579,8 @@ func (v *popupView) podRowContent(gtx layout.Context, r podRow, rw *rowWidgets) 
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(24), gtx.Dp(24)))
-			defer clip.Rect{Max: gtx.Constraints.Min}.Push(gtx.Ops).Pop()
 			semantic.LabelOp(r.Working).Add(gtx.Ops)
-			return layout.UniformInset(4).Layout(gtx, material.LoaderStyle{Color: v.pal.teal}.Layout)
+			return brandSpinner(gtx, v.pal.teal, 24)
 		}))
 	} else {
 		for _, act := range r.Actions {
@@ -642,7 +641,7 @@ func (v *popupView) menuItem(gtx layout.Context, c *widget.Clickable, ic *widget
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(16), gtx.Dp(16)))
 							if busy {
-								return layout.UniformInset(1).Layout(gtx, material.LoaderStyle{Color: tint}.Layout)
+								return brandSpinner(gtx, tint, 16)
 							}
 							return layout.UniformInset(2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return ic.Layout(gtx, tint)
