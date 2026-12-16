@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"strings"
 
@@ -32,7 +33,7 @@ func startTrayHeal() {
 type gnomeBus struct{ conn *dbus.Conn }
 
 func (g *gnomeBus) shell() dbus.BusObject {
-	return g.conn.Object("org.gnome.Shell", "/org/gnome/Shell")
+	return g.conn.Object("org.gnome.Shell.Extensions", "/org/gnome/Shell/Extensions")
 }
 
 func (g *gnomeBus) GetExtensionInfo() (extState, error) {
@@ -52,8 +53,13 @@ func (g *gnomeBus) GetExtensionInfo() (extState, error) {
 
 func (g *gnomeBus) EnableExtension() error {
 	var ok bool
-	err := g.shell().Call("org.gnome.Shell.Extensions.EnableExtension", 0, appIndicatorUUID).Store(&ok)
-	return err
+	if err := g.shell().Call("org.gnome.Shell.Extensions.EnableExtension", 0, appIndicatorUUID).Store(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("GNOME declined to enable the extension")
+	}
+	return nil
 }
 
 func (g *gnomeBus) Notify(body string) error {

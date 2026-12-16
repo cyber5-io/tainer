@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,13 +40,14 @@ func TestMarkerPath(t *testing.T) {
 }
 
 type fakeBus struct {
-	ext      extState
-	enabled  int
-	notified []string
+	ext       extState
+	enableErr error
+	enabled   int
+	notified  []string
 }
 
 func (f *fakeBus) GetExtensionInfo() (extState, error) { return f.ext, nil }
-func (f *fakeBus) EnableExtension() error              { f.enabled++; return nil }
+func (f *fakeBus) EnableExtension() error              { f.enabled++; return f.enableErr }
 func (f *fakeBus) Notify(body string) error            { f.notified = append(f.notified, body); return nil }
 
 func TestHealTray(t *testing.T) {
@@ -79,5 +81,18 @@ func TestHealTray(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("marker written when nothing was healed")
+	}
+}
+
+func TestHealTrayFailedEnableLeavesNoTrace(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	b := &fakeBus{ext: extDisabled, enableErr: errors.New("declined")}
+	healTray(b)
+	if b.enabled != 1 || len(b.notified) != 0 {
+		t.Fatalf("failed enable: %+v", b)
+	}
+	if _, err := os.Stat(markerPath()); err == nil {
+		t.Fatal("marker written after failed enable, next launch would not retry")
 	}
 }
