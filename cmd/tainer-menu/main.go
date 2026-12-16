@@ -126,16 +126,10 @@ func onReady(ctx context.Context) {
 	systray.SetTooltip("tainer")
 
 	open := systray.AddMenuItem("Open tainer", "")
-	doctor := systray.AddMenuItem("Run Doctor — check & heal", "")
-	quit := systray.AddMenuItem("Quit Tainer Menu", "")
+	quit := systray.AddMenuItem("Quit tainer menu", "")
 	go func() {
 		for range open.ClickedCh {
 			openPopup(a)
-		}
-	}()
-	go func() {
-		for range doctor.ClickedCh {
-			a.runDoctor()
 		}
 	}()
 	go func() {
