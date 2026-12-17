@@ -15,42 +15,58 @@ import (
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
-// The logos are the Mac app's own @2x rasters (the complete brand marks;
-// no vector of them exists). Each is laid out at its Mac size in logical
-// pixels and drawn from a texture of exactly that size times the window's
-// scale: at 2x the @2x pixels as they are, at 1x scaled down once, here.
+// The logos are rasters generated from the brand vectors, which live
+// outside the repo: tainer from the branding kit's logo-dark.svg and
+// logo-light.svg, cyber5 from cyber5-logo-color-hor-dark.svg and its
+// light-text derivative (packaging/brand/cyber5-logo-color-hor-light-text.svg),
+// rendered with rsvg-convert at @1x and @2x. Each is laid out at its Mac size
+// in logical pixels from the raster for the window's scale; planLogo makes
+// the texture exactly that size times the scale, so GTK draws it 1:1.
 
 var (
+	//go:embed assets/logo-tainer-dark.png
+	logoTainerDark1x []byte
 	//go:embed assets/logo-tainer-dark@2x.png
-	logoTainerDark []byte
+	logoTainerDark2x []byte
+	//go:embed assets/logo-tainer-light.png
+	logoTainerLight1x []byte
 	//go:embed assets/logo-tainer-light@2x.png
-	logoTainerLight []byte
+	logoTainerLight2x []byte
+	//go:embed assets/logo-cyber5-dark.png
+	logoCyber5Dark1x []byte
 	//go:embed assets/logo-cyber5-dark@2x.png
-	logoCyber5Dark []byte
+	logoCyber5Dark2x []byte
+	//go:embed assets/logo-cyber5-light.png
+	logoCyber5Light1x []byte
 	//go:embed assets/logo-cyber5-light@2x.png
-	logoCyber5Light []byte
+	logoCyber5Light2x []byte
+)
+
+var (
+	tainerLogo = logoAsset{logoTainerLight1x, logoTainerLight2x, logoTainerDark1x, logoTainerDark2x}
+	cyber5Logo = logoAsset{logoCyber5Light1x, logoCyber5Light2x, logoCyber5Dark1x, logoCyber5Dark2x}
 )
 
 // logo is a brand mark in a picture, repainted when the colour scheme or
-// the scale changes. The "-dark" asset is the one for dark backgrounds.
+// the scale changes.
 //
 // A picture asks for its texture's size in pixels as logical pixels, so a
 // 2x texture would lay out twice too big; the clamp holds it to the
 // logical width, and the height follows from the aspect.
 type logo struct {
-	pic         *gtk.Picture
-	clamp       *adw.Clamp
-	light, dark []byte
-	height      int // logical pixels
+	pic    *gtk.Picture
+	clamp  *adw.Clamp
+	asset  logoAsset
+	height int // logical pixels
 }
 
-func newLogo(light, dark []byte, height int) *logo {
+func newLogo(asset logoAsset, height int) *logo {
 	pic := gtk.NewPicture()
 	pic.SetCanShrink(true)
 	pic.SetContentFit(gtk.ContentFitContain)
 	clamp := adw.NewClamp()
 	clamp.SetChild(pic)
-	return &logo{pic: pic, clamp: clamp, light: light, dark: dark, height: height}
+	return &logo{pic: pic, clamp: clamp, asset: asset, height: height}
 }
 
 type textureKey struct {
@@ -68,10 +84,7 @@ var textures = map[textureKey]texture{}
 
 func (l *logo) paint(dark bool, scale int) {
 	scale = max(scale, 1)
-	data := l.light
-	if dark {
-		data = l.dark
-	}
+	data := l.asset.raster(dark, scale)
 	key := textureKey{&data[0], scale}
 	t, ok := textures[key]
 	if !ok {

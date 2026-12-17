@@ -225,6 +225,22 @@ func cropRGBA(pix []byte, stride int, b box) []byte {
 	return out
 }
 
+// logoAsset is one logo's rasters; "dark" is the one for dark backgrounds.
+type logoAsset struct{ light1x, light2x, dark1x, dark2x []byte }
+
+// raster picks the raster closest to the scale: @1x at 1, @2x above.
+func (l logoAsset) raster(dark bool, scale int) []byte {
+	switch {
+	case dark && scale >= 2:
+		return l.dark2x
+	case dark:
+		return l.dark1x
+	case scale >= 2:
+		return l.light2x
+	}
+	return l.light1x
+}
+
 // logoPlan lays a logo out at its Mac size: W×H logical pixels, drawn from
 // a ScaleW×ScaleH image on a DevW×(H×scale) texture, so the texture is
 // exactly the logical size times the scale and GTK draws it 1:1. A

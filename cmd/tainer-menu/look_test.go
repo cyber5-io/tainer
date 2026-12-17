@@ -170,3 +170,30 @@ func TestPadRGBAWidensWithTransparency(t *testing.T) {
 		t.Fatalf("no padding must return the pixels as they are, got %v", got)
 	}
 }
+
+func TestLogoRasterFollowsSchemeAndScale(t *testing.T) {
+	l := logoAsset{light1x: []byte("l1"), light2x: []byte("l2"), dark1x: []byte("d1"), dark2x: []byte("d2")}
+	cases := []struct {
+		dark  bool
+		scale int
+		want  string
+	}{{false, 1, "l1"}, {false, 2, "l2"}, {false, 3, "l2"}, {true, 1, "d1"}, {true, 2, "d2"}, {true, 0, "d1"}}
+	for _, c := range cases {
+		if got := string(l.raster(c.dark, c.scale)); got != c.want {
+			t.Errorf("dark=%v scale=%d: got %s, want %s", c.dark, c.scale, got, c.want)
+		}
+	}
+}
+
+// The brand rasters are exact @1x/@2x renders, so at integer scales they
+// are used as they are: no resampling, no padding.
+func TestBrandRastersAreUsedNatively(t *testing.T) {
+	for _, c := range []struct{ w, h, logical, scale int }{
+		{132, 30, 30, 1}, {264, 60, 30, 2}, {78, 14, 14, 1}, {156, 28, 14, 2},
+	} {
+		p := planLogo(c.w, c.h, c.logical, c.scale)
+		if !p.Native(c.w, c.h) || p.DevW != c.w {
+			t.Errorf("%dx%d at %dx: %+v", c.w, c.h, c.scale, p)
+		}
+	}
+}

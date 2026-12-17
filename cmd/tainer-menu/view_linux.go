@@ -157,7 +157,7 @@ func (m *menuWindow) brandHeader() gtk.Widgetter {
 	row.SetMarginEnd(8)
 	row.SetMarginTop(4)
 	row.SetMarginBottom(8)
-	m.tainerLogo = newLogo(logoTainerLight, logoTainerDark, tainerLogoHeight)
+	m.tainerLogo = newLogo(tainerLogo, tainerLogoHeight)
 	row.Append(logoButton(m.tainerLogo, linkTainer))
 	m.chip = gtk.NewLabel("")
 	m.chip.AddCSSClass("tm-chip")
@@ -191,7 +191,7 @@ func (m *menuWindow) statusHeader() gtk.Widgetter {
 }
 
 func (m *menuWindow) footer() gtk.Widgetter {
-	m.cyber5Logo = newLogo(logoCyber5Light, logoCyber5Dark, cyber5LogoHeight)
+	m.cyber5Logo = newLogo(cyber5Logo, cyber5LogoHeight)
 	b := logoButton(m.cyber5Logo, linkCyber5)
 	b.SetHAlign(gtk.AlignStart)
 	b.SetMarginStart(4)
