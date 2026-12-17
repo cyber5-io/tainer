@@ -242,10 +242,11 @@ func locateManifest(args []string) (manifestPath, projectDir string, err error) 
 
 // destroyTarget resolves what `tainer destroy` acts on. A project named
 // explicitly may have lost its folder since it was registered (moved or
-// deleted by hand): its containers and registry entry still need a way
-// out, so the registered name stands in for the unreadable manifest. A
-// manifest that exists but will not parse keeps refusing — destroying
-// under a name we could not verify risks the wrong pod.
+// deleted by hand): its containers still need a way out (`tainer delete`
+// forgets the registration), so the registered name stands in for the
+// unreadable manifest. A manifest that exists but will not parse keeps
+// refusing — destroying under a name we could not verify risks the
+// wrong pod.
 func destroyTarget(args []string) (projectName, projectDir string, err error) {
 	manifestPath, projectDir, err := locateManifest(args)
 	if err != nil {
@@ -1338,6 +1339,10 @@ func resolveStartTarget(args []string) (manifestPath, projectDir, projectName st
 	if _, ok := registry.Get(projectName); !ok {
 		if err := registry.Add(projectName, projectDir, string(m.Project.Type), m.Project.Domain); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: register %q: %v\n", projectName, err)
+		} else if err := registry.SetCreatedFiles(projectName, []string{}); err != nil {
+			// An empty record says tainer created nothing here, so clean and
+			// nuke never touch files that were already the user's.
+			fmt.Fprintf(os.Stderr, "warning: record %q: %v\n", projectName, err)
 		}
 	}
 

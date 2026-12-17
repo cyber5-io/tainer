@@ -20,3 +20,13 @@ func TestConfirmAcceptsOnlyYes(t *testing.T) {
 		}
 	}
 }
+
+func TestTypedNamePromptOnlyMentionsADatabaseWhenThereIsOne(t *testing.T) {
+	if got := typedNameAsk(true); !strings.Contains(got, "database") {
+		t.Errorf("with a database: %q", got)
+	}
+	got := typedNameAsk(false)
+	if strings.Contains(got, "database") || strings.Contains(got, "permanently") || strings.Contains(got, "all its files") {
+		t.Errorf("without a database: %q", got)
+	}
+}

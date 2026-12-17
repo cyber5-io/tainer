@@ -29,7 +29,7 @@ func TestStaleRegistrations(t *testing.T) {
 	if r.Detail != wantDetail {
 		t.Fatalf("detail = %q, want %q", r.Detail, wantDetail)
 	}
-	if r.Hint != "`tainer destroy stale` clears the leftover registration" {
+	if r.Hint != "`tainer delete stale` clears the leftover registration" {
 		t.Fatalf("hint = %q", r.Hint)
 	}
 }

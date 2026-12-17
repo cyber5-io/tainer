@@ -12,7 +12,7 @@ Examples are copied from the tests' own golden strings, so the page and the code
 | --- | --- |
 | `tainer api --json` output | `TestAPIListsAllJSONCommands` (`cmd/tainer/api_test.go`) |
 | Error envelope | `TestJSONErrorEnvelopeAndExit` (`cmd/tainer/jsonenv_test.go`) |
-| `delete` documents and refusals | `TestJSONSnapshotDelete` against `delete-*.golden` (`cmd/tainer/jsonsnap_test.go`), `TestDeleteJSONRequiresYes`, `TestDeletePinnedRefused` (`cmd/tainer/delete_test.go`) |
+| `delete` documents and refusals | `TestJSONSnapshotDelete` against `delete-*.golden`, `TestDeleteJSONRequiresYes`, `TestDeletePinnedRefused` (`cmd/tainer/delete_test.go`) |
 | `destroy --clean` refusal | `TestAPIDocMatchesGolden` (`cmd/tainer/api_test.go`), `TestDestroyMovedFlagsPointAtDelete` (`cmd/tainer/destroy_test.go`) |
 | `update --check` document | `TestJSONSnapshotUpdateCheck` against `update-check.golden` (`cmd/tainer/jsonsnap_test.go`), and `TestUpdateCheckRejectsCombinedModes` (`cmd/tainer/updatecheck_test.go`) |
 | `update-failed` envelope | `TestFailedUpdateAndNetworkEmitEnvelope` (`cmd/tainer/jsonenv_test.go`) |
@@ -263,7 +263,7 @@ The reserved pinned project `control` (the control dashboard) never appears in `
 
 `delete [pod] [--clean|--nuke] --yes` removes a pod for good. The depth is `tier`: `forget` (bare: containers, address and registration go, every file stays), `clean` (`--clean`: also the app and tainer's scaffolding; `data/` stays with a SQL export of the database, reported in `export`) or `nuke` (`--nuke`: everything tainer put in the folder, `data/` included). `--clean` and `--nuke` together fail with `flag-conflict`.
 
-`removed` and `kept` list absolute paths, each with an optional human `note`; `warnings` (omitted when empty) holds problems that didn't stop the delete, such as one file that wouldn't go. The pod must be registered: an unknown name is `project-not-found`. With no name, the working directory must be exactly a pod's folder; a subdirectory of a pod does not resolve.
+`removed` and `kept` list absolute paths, each with an optional human `note`; `leftovers` (`clean` and `nuke` only, omitted when empty) names what is still in the folder after the file phase and isn't in `kept`, the user's own files, directories ending in `/`; it is a display listing and nothing in it is ever removed; `warnings` (omitted when empty) holds problems that didn't stop the delete, such as one file that wouldn't go. The pod must be registered: an unknown name is `project-not-found`. With no name, the working directory must be exactly a pod's folder; a subdirectory of a pod does not resolve.
 
 Delete asks first. Under `--json`, or whenever input isn't a terminal, it refuses with `confirmation-required` unless `--yes` (or `-y`) is given. The dashboard confirms with the user itself and always sends `--yes`; the gateway only adds `--json`, so a call without `--yes` refuses with `confirmation-required`, which is the safety net. `control` is refused with `pod-pinned`. A `--clean` that can't export the database changes nothing and fails with `export-failed`; a `--clean` or `--nuke` on your home or a config directory fails with `unsafe-folder`; anything else is `delete-failed`.
 

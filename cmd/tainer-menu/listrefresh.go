@@ -74,6 +74,7 @@ func (a *app) prunePods(listed []listedProject) {
 		}
 	}
 	a.pods = kept
+	a.applyEngine()
 }
 
 // runListLoop refreshes at once, then every listInterval until ctx ends.

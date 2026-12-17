@@ -132,7 +132,7 @@ type Options struct {
 	// ProjectPaths, when non-nil, maps each user-visible registered
 	// project to its folder. Doctor then warns about registrations whose
 	// tainer.yaml is gone (folder moved or deleted by hand): they clutter
-	// `tainer list` and fail every update check until destroyed.
+	// `tainer list` and fail every update check until deleted.
 	ProjectPaths map[string]string
 
 	// AccountsDir and BaseDir locate the signed-in account and the config
@@ -197,7 +197,7 @@ func (d *run) checkStaleRegistrations() {
 		if _, err := os.Stat(mp); errors.Is(err, fs.ErrNotExist) {
 			d.add(Result{Name: "pod " + name, Status: StatusWarn,
 				Detail: fmt.Sprintf("its folder is gone (no tainer.yaml at %s)", mp),
-				Hint:   fmt.Sprintf("`tainer destroy %s` clears the leftover registration", name)})
+				Hint:   fmt.Sprintf("`tainer delete %s` clears the leftover registration", name)})
 		}
 	}
 }

@@ -94,3 +94,17 @@ func TestRefreshListDropsRowsTheRegistryForgot(t *testing.T) {
 		t.Fatalf("only the registered pod stays, got %+v", got)
 	}
 }
+
+func TestPruningTheLastRunningPodCalmsTheTray(t *testing.T) {
+	record(t)
+	a := &app{ctx: context.Background(), pods: []podInfo{{Name: "x", Running: true}}, state: stateActive}
+	a.icons.idle = trayIcon{{1}}
+	a.cli = fakeCLI(t, `echo '{"v":1,"projects":[]}'`)
+	a.refreshList()
+	a.mu.Lock()
+	got := a.state
+	a.mu.Unlock()
+	if got != stateIdle {
+		t.Fatalf("state = %v after the only running pod vanished, want idle", got)
+	}
+}

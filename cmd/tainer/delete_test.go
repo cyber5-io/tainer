@@ -327,7 +327,6 @@ func TestJSONSnapshotDelete(t *testing.T) {
 	assertSnapshot(t, "delete-forget", func() {
 		emitDeleteJSON("blog", pod.TierForget, &pod.DeleteReport{
 			Removed:  []pod.DeleteItem{{Path: "/home/u/.config/tainer/sshpiper/blog"}, {Path: "/home/u/.config/tainer/backups/blog"}},
-			Kept:     []pod.DeleteItem{{Path: "/p/blog", Note: "left alone"}},
 			Warnings: nil,
 		}, 1500*time.Millisecond)
 	})
@@ -340,7 +339,7 @@ func TestJSONSnapshotDelete(t *testing.T) {
 		}, 2*time.Second)
 	})
 	assertSnapshot(t, "delete-nuke", func() {
-		emitDeleteJSON("blog", pod.TierNuke, &pod.DeleteReport{}, 300*time.Millisecond)
+		emitDeleteJSON("blog", pod.TierNuke, &pod.DeleteReport{Leftovers: []string{"notes.txt", "photos/"}}, 300*time.Millisecond)
 	})
 }
 
@@ -396,6 +395,30 @@ func TestDeletePromptOnlyMentionsADatabaseWhenThereIsOne(t *testing.T) {
 		}
 		if strings.Contains(without, "database") {
 			t.Errorf("tier %d without a database must not mention one:\n%s", tier, without)
+		}
+	}
+}
+
+func TestStartBackfillRecordsNothingCreated(t *testing.T) {
+	dir := registerPod(t, "blog")
+	registry.Remove("blog")
+	chdir(t, dir)
+	resolveStartTarget(nil)
+	p, ok := registry.Get("blog")
+	if !ok {
+		t.Fatal("start did not register the pod")
+	}
+	if p.CreatedFiles == nil || len(*p.CreatedFiles) != 0 {
+		t.Fatalf("CreatedFiles = %v, want a non-nil empty record so clean/nuke never remove the user's own files", p.CreatedFiles)
+	}
+}
+
+func TestDeleteSummaryListsLeftovers(t *testing.T) {
+	rep := &pod.DeleteReport{Leftovers: []string{"notes.txt", "photos/"}}
+	for _, tier := range []pod.DeleteTier{pod.TierClean, pod.TierNuke} {
+		got := deleteSummaryText("blog", "/p/blog", tier, rep)
+		if !strings.Contains(got, "notes.txt, photos/") {
+			t.Errorf("tier %d summary should show what's still in the folder:\n%s", tier, got)
 		}
 	}
 }

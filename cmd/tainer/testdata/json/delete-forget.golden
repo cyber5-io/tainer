@@ -10,11 +10,6 @@
       "path": "/home/u/.config/tainer/backups/blog"
     }
   ],
-  "kept": [
-    {
-      "path": "/p/blog",
-      "note": "left alone"
-    }
-  ],
+  "kept": [],
   "elapsedMs": 1500
 }

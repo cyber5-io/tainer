@@ -43,10 +43,14 @@ type DeleteItem struct {
 
 // DeleteReport is what Delete did.
 type DeleteReport struct {
-	Removed  []DeleteItem `json:"removed"`
-	Kept     []DeleteItem `json:"kept"`
-	Export   string       `json:"export,omitempty"`
-	Warnings []string     `json:"warnings,omitempty"`
+	Removed []DeleteItem `json:"removed"`
+	Kept    []DeleteItem `json:"kept"`
+	// Leftovers names what is still in the project folder after the file
+	// phase and isn't already listed in Kept: the user's own files. It is
+	// for display only; nothing here is ever removed.
+	Leftovers []string `json:"leftovers,omitempty"`
+	Export    string   `json:"export,omitempty"`
+	Warnings  []string `json:"warnings,omitempty"`
 }
 
 const (
@@ -345,7 +349,7 @@ func computeDeleteSet(t *deleteTarget, tier DeleteTier, planning bool) deleteSet
 			keep(in("data"), note)
 		}
 
-		if g := planGitignore(in(".gitignore")); g != nil {
+		if g := planGitignore(in(".gitignore"), present(in(".env")) && !t.owned(".env")); g != nil {
 			if g.content == "" {
 				rm(g.path, false, "")
 			} else {
@@ -354,8 +358,10 @@ func computeDeleteSet(t *deleteTarget, tier DeleteTier, planning bool) deleteSet
 			s.gitignore = g
 		}
 
-		rm(in(manifest.FileName), false, "")
+		// Secrets before the manifest: a delete cut short between the two
+		// must still find the project on a re-run and finish the job.
 		rm(SecretsPath(t.name), false, "")
+		rm(in(manifest.FileName), false, "")
 	}
 
 	rm(filepath.Join(config.SSHPiperDir(), t.name), true, "")
@@ -365,7 +371,9 @@ func computeDeleteSet(t *deleteTarget, tier DeleteTier, planning bool) deleteSet
 
 // planGitignore returns the edit that strips tainer's blocks from path, or
 // nil when the file is absent, not a regular file, or has none of them.
-func planGitignore(p string) *gitignoreEdit {
+// keepEnv leaves the .env line in place: the user's own .env stays on disk
+// and must stay ignored by git.
+func planGitignore(p string, keepEnv bool) *gitignoreEdit {
 	fi, err := os.Lstat(p)
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil
@@ -374,7 +382,7 @@ func planGitignore(p string) *gitignoreEdit {
 	if err != nil {
 		return nil
 	}
-	out, changed := stripTainerGitignore(string(b))
+	out, changed := stripTainerGitignore(string(b), keepEnv)
 	if !changed {
 		return nil
 	}
@@ -389,7 +397,7 @@ func planGitignore(p string) *gitignoreEdit {
 // gitsetup's "# Tainer (local dev)" header with the entries it writes
 // right under it (plus the blank separator it adds before the header).
 // Lines elsewhere, even identical ones, are the user's.
-func stripTainerGitignore(content string) (string, bool) {
+func stripTainerGitignore(content string, keepEnv bool) (string, bool) {
 	lines := strings.Split(content, "\n")
 	norm := func(s string) string { return strings.TrimRight(s, " \t\r") }
 	var out []string
@@ -414,6 +422,9 @@ func stripTainerGitignore(content string) (string, bool) {
 				}
 				seen[next] = true
 				i++
+				if keepEnv && next == ".env" {
+					out = append(out, lines[i])
+				}
 			}
 			continue
 		}
@@ -513,6 +524,9 @@ func Delete(ctx context.Context, eng *engine.Client, podName string, tier Delete
 		}
 	}
 	rep.Kept = append(rep.Kept, s.keep...)
+	if t.dir != "" && tier >= TierClean {
+		rep.Leftovers = folderLeftovers(t.dir, rep.Kept)
+	}
 
 	if p, ok := registry.Get(podName); ok && p.Path != "" {
 		if err := controldev.Revoke(p.Path); err != nil && !errors.Is(err, controldev.ErrNotApproved) {
@@ -524,6 +538,31 @@ func Delete(ctx context.Context, eng *engine.Client, podName string, tier Delete
 	}
 	registry.Remove(podName)
 	return rep, nil
+}
+
+// folderLeftovers lists the top-level names still in dir that the report
+// doesn't already carry as kept. Read-only.
+func folderLeftovers(dir string, kept []DeleteItem) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	known := map[string]bool{}
+	for _, k := range kept {
+		known[k.Path] = true
+	}
+	var out []string
+	for _, e := range entries {
+		if known[filepath.Join(dir, e.Name())] {
+			continue
+		}
+		name := e.Name()
+		if e.IsDir() {
+			name += "/"
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 // safeRemovalPath is the last check before a removal: the path is either a

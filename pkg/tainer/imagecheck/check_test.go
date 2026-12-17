@@ -313,7 +313,7 @@ func TestRunPerPodErrorCases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "its folder is gone (no tainer.yaml at " + filepath.Join(dir, manifest.FileName) + ") — `tainer destroy gone` clears it"
+		want := "its folder is gone (no tainer.yaml at " + filepath.Join(dir, manifest.FileName) + ") — `tainer delete gone` clears it"
 		if got := rep.Pods[0].Error; got != want {
 			t.Fatalf("error = %q, want %q", got, want)
 		}

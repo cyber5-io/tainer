@@ -176,7 +176,7 @@ func askDeleteConfirmation(name string, reg registry.Project, tier pod.DeleteTie
 	}
 	fmt.Println(deletePromptText(name, reg.Path, tier, remove, keep, liveDomain, hasDB))
 	if tier == pod.TierNuke {
-		return confirmTypedName(name, mode)
+		return confirmTypedName(name, mode, hasDB)
 	}
 	return confirm(bufio.NewReader(os.Stdin), os.Stdout, "Delete "+name+"?")
 }
@@ -269,20 +269,25 @@ func deleteSummaryText(name, dir string, tier pod.DeleteTier, rep *pod.DeleteRep
 		}
 		fmt.Fprintf(&b, " %s\n", strings.Join(left, ", "))
 	}
+	if len(rep.Leftovers) > 0 && tier != pod.TierForget {
+		fmt.Fprintf(&b, "Still in %s, and yours: %s\n", dir, strings.Join(rep.Leftovers, ", "))
+	}
 	for _, w := range rep.Warnings {
 		fmt.Fprintf(&b, "Heads up: %s\n", w)
 	}
 	return b.String()
 }
 
-// openDeleteEngine probes for a running engine without starting one.
+// openDeleteEngine brings the engine up if it isn't running: a pod's
+// containers survive on the engine's disk across restarts, so a delete after a
+// reboot still has containers to stop and a database to export.
 var openDeleteEngine = func(ctx context.Context) (*engine.Client, error) {
-	return runtime.Engine(ctx, runtime.Options{AutoStart: false})
+	return runtime.Engine(ctx, runtime.Options{AutoStart: true})
 }
 
-// withDeleteEngine runs fn with the engine when it is up and with nil when it
-// isn't: deleting a pod whose daemon isn't running has no containers to stop,
-// and Delete carries on with a warning.
+// withDeleteEngine runs fn with the engine, or with nil when it can't be
+// reached even after trying to start it; Delete then carries on with a
+// warning.
 func withDeleteEngine(ctx context.Context, fn func(eng *engine.Client) error) error {
 	eng, err := openDeleteEngine(ctx)
 	if err != nil {
@@ -369,6 +374,7 @@ func emitDeleteJSON(name string, tier pod.DeleteTier, rep *pod.DeleteReport, ela
 		Export    string           `json:"export,omitempty"`
 		Removed   []pod.DeleteItem `json:"removed"`
 		Kept      []pod.DeleteItem `json:"kept"`
+		Leftovers []string         `json:"leftovers,omitempty"`
 		Warnings  []string         `json:"warnings,omitempty"`
 		ElapsedMs int64            `json:"elapsedMs"`
 	}{
@@ -378,6 +384,7 @@ func emitDeleteJSON(name string, tier pod.DeleteTier, rep *pod.DeleteReport, ela
 		Export:    rep.Export,
 		Removed:   removed,
 		Kept:      kept,
+		Leftovers: rep.Leftovers,
 		Warnings:  rep.Warnings,
 		ElapsedMs: elapsed.Milliseconds(),
 	}

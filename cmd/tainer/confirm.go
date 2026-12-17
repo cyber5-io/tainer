@@ -27,21 +27,26 @@ func confirm(in io.Reader, out io.Writer, question string) bool {
 	return a == "y" || a == "yes"
 }
 
+// typedNameAsk is the tail of the typed-name prompt: what typing the name
+// will wipe. The database clause appears only when the pod has one.
+func typedNameAsk(hasDB bool) string {
+	if hasDB {
+		return " to wipe everything tainer put in this folder, your database included: "
+	}
+	return " to wipe everything tainer put in this folder: "
+}
+
 // confirmTypedName prompts the user to type the project name to confirm an
 // irreversible wipe. Renders with the brand prompt mark when the output mode
 // permits color, otherwise falls back to plain text so non-TTY paths (CI,
 // scripts) still get a coherent prompt. Returns true iff the user typed the
 // name verbatim. delete's nuke tier uses it.
-//
-// The message names the full blast radius (project + every file in the
-// project dir, including the database) so the user isn't surprised by what
-// disappears after they hit enter.
-func confirmTypedName(name string, outMode tui.OutputMode) bool {
+func confirmTypedName(name string, outMode tui.OutputMode, hasDB bool) bool {
 	if outMode == tui.ModeStyled {
 		bold := lipgloss.NewStyle().Bold(true)
-		fmt.Print(tui.PromptMark() + "Type " + bold.Render(name) + " to permanently wipe this project and all its files, including the database: ")
+		fmt.Print(tui.PromptMark() + "Type " + bold.Render(name) + typedNameAsk(hasDB))
 	} else {
-		fmt.Printf("Type %q to permanently wipe this project and all its files, including the database: ", name)
+		fmt.Printf("Type %q%s", name, typedNameAsk(hasDB))
 	}
 	reader := bufio.NewReader(os.Stdin)
 	line, _ := reader.ReadString('\n')

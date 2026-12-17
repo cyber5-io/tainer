@@ -4,5 +4,9 @@
   "deleted": true,
   "removed": [],
   "kept": [],
+  "leftovers": [
+    "notes.txt",
+    "photos/"
+  ],
   "elapsedMs": 300
 }

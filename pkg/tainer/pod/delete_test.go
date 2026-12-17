@@ -626,3 +626,63 @@ func TestSnapshotSeesContentChanges(t *testing.T) {
 }
 
 func same(a, b []string) bool { return strings.Join(a, "\n") == strings.Join(b, "\n") }
+
+func TestGitignoreKeepsEnvLineWhileAdoptedEnvStays(t *testing.T) {
+	created := []string{"tainer.yaml"}
+	f := newDelFixture(t, delManifestNoDB, []string{".env"}, &created)
+	mustWrite(t, f.p(".gitignore"), "node_modules/\n\n# Tainer (local dev)\n.env\n.tainer-authorized_keys\n")
+	if _, err := Delete(context.Background(), nil, f.name, TierClean); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(f.p(".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "node_modules/\n.env\n"; string(b) != want {
+		t.Errorf(".gitignore = %q, want %q: the kept .env must stay ignored", b, want)
+	}
+	if !exists(f.p(".env")) {
+		t.Error("the adopted .env was removed")
+	}
+}
+
+func TestSecretsGoBeforeTheManifest(t *testing.T) {
+	created := []string{"tainer.yaml"}
+	f := newDelFixture(t, delManifestNoDB, nil, &created)
+	tg, err := loadDeleteTarget(f.name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := computeDeleteSet(tg, TierClean, false)
+	secrets, manifestAt := -1, -1
+	for i, r := range s.remove {
+		switch r.item.Path {
+		case SecretsPath(f.name):
+			secrets = i
+		case f.p("tainer.yaml"):
+			manifestAt = i
+		}
+	}
+	if secrets < 0 || manifestAt < 0 || secrets > manifestAt {
+		t.Fatalf("secrets at %d, manifest at %d: credentials must go while tainer.yaml can still find them on a re-run", secrets, manifestAt)
+	}
+}
+
+func TestNukeReportsWhatIsStillInTheFolder(t *testing.T) {
+	f := newDelFixture(t, delManifestNoDB, []string{"app/", "notes.txt", "stray/"}, &[]string{"app/", "tainer.yaml"})
+	before, _ := os.ReadDir(f.dir)
+	rep, err := Delete(context.Background(), nil, f.name, TierNuke)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"notes.txt", "stray/"}
+	if strings.Join(rep.Leftovers, ",") != strings.Join(want, ",") {
+		t.Fatalf("Leftovers = %v, want %v", rep.Leftovers, want)
+	}
+	if !exists(f.p("notes.txt")) || !exists(f.p("stray/keep.txt")) {
+		t.Error("listing leftovers must not delete them")
+	}
+	if len(before) == 0 {
+		t.Fatal("fixture empty")
+	}
+}
