@@ -8,21 +8,22 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/diamondburned/gotk4-adwaita/pkg/adw"
 	"github.com/diamondburned/gotk4/pkg/gdk/v4"
 	"github.com/diamondburned/gotk4/pkg/gdkpixbuf/v2"
 	"github.com/diamondburned/gotk4/pkg/glib/v2"
 	"github.com/diamondburned/gotk4/pkg/gtk/v4"
 )
 
-// The logos are drawn at the window's own scale: the tainer wordmark from
-// its outlined SVG (packaging/brand), rendered at exactly the pixel height
-// it shows at; the cyber5 mark, which has no vector source, from the Mac's
-// @2x raster, which is exact at 2x and scaled down at 1x.
+// The logos are the Mac app's own @2x rasters (the complete brand marks;
+// no vector of them exists). Each is laid out at its Mac size in logical
+// pixels and drawn from a texture of exactly that size times the window's
+// scale: at 2x the @2x pixels as they are, at 1x scaled down once, here.
 
 var (
-	//go:embed assets/logo-tainer-dark.svg
+	//go:embed assets/logo-tainer-dark@2x.png
 	logoTainerDark []byte
-	//go:embed assets/logo-tainer-light.svg
+	//go:embed assets/logo-tainer-light@2x.png
 	logoTainerLight []byte
 	//go:embed assets/logo-cyber5-dark@2x.png
 	logoCyber5Dark []byte
@@ -32,18 +33,24 @@ var (
 
 // logo is a brand mark in a picture, repainted when the colour scheme or
 // the scale changes. The "-dark" asset is the one for dark backgrounds.
+//
+// A picture asks for its texture's size in pixels as logical pixels, so a
+// 2x texture would lay out twice too big; the clamp holds it to the
+// logical width, and the height follows from the aspect.
 type logo struct {
 	pic         *gtk.Picture
+	clamp       *adw.Clamp
 	light, dark []byte
-	svg         bool
 	height      int // logical pixels
 }
 
-func newLogo(light, dark []byte, svg bool, height int) *logo {
+func newLogo(light, dark []byte, height int) *logo {
 	pic := gtk.NewPicture()
 	pic.SetCanShrink(true)
 	pic.SetContentFit(gtk.ContentFitContain)
-	return &logo{pic: pic, light: light, dark: dark, svg: svg, height: height}
+	clamp := adw.NewClamp()
+	clamp.SetChild(pic)
+	return &logo{pic: pic, clamp: clamp, light: light, dark: dark, height: height}
 }
 
 type textureKey struct {
@@ -53,7 +60,7 @@ type textureKey struct {
 
 type texture struct {
 	tex  *gdk.Texture
-	w, h int // pixels
+	plan logoPlan
 }
 
 // textures caches rendered logos across opens; main loop only.
@@ -69,84 +76,47 @@ func (l *logo) paint(dark bool, scale int) {
 	t, ok := textures[key]
 	if !ok {
 		var err error
-		if l.svg {
-			t, err = svgTexture(data, l.height*scale)
-		} else {
-			t, err = pngTexture(data)
-		}
-		if err != nil {
+		if t, err = logoTexture(data, l.height, scale); err != nil {
 			fmt.Fprintln(os.Stderr, "tainer-menu: logo:", err)
 			return
 		}
 		textures[key] = t
 	}
-	// The picture is sized in logical pixels, from the texture's own aspect.
-	w := (t.w*l.height + t.h/2) / t.h
 	l.pic.SetPaintable(t.tex)
-	l.pic.SetSizeRequest(w, l.height)
+	l.pic.SetSizeRequest(t.plan.W, t.plan.H)
+	l.clamp.SetMaximumSize(t.plan.W)
+	l.clamp.SetTighteningThreshold(t.plan.W)
 }
 
-func pngTexture(data []byte) (texture, error) {
-	tex, err := gdk.NewTextureFromBytes(glib.NewBytes(data))
+// logoTexture decodes a PNG and lays it on a texture per planLogo.
+func logoTexture(data []byte, height, scale int) (texture, error) {
+	loader, err := gdkpixbuf.NewPixbufLoaderWithType("png")
 	if err != nil {
 		return texture{}, err
-	}
-	return texture{tex: tex, w: tex.Width(), h: tex.Height()}, nil
-}
-
-// svgTexture renders an SVG so its ink, margins trimmed, is inkPx tall.
-func svgTexture(data []byte, inkPx int) (texture, error) {
-	// A first pass at 8x its natural size finds how much of the picture
-	// is ink; the second renders at the height that makes the ink inkPx.
-	_, w0, h0, _, err := rasterSVG(data, 0, 0)
-	if err != nil {
-		return texture{}, err
-	}
-	pix, w, h, stride, err := rasterSVG(data, w0*8, h0*8)
-	if err != nil {
-		return texture{}, err
-	}
-	b, ok := inkBounds(pix, w, h, stride)
-	if !ok {
-		return texture{}, errors.New("the SVG drew nothing")
-	}
-	H := renderHeight(inkPx, float64(b.Dy())/float64(h))
-	pix, w, h, stride, err = rasterSVG(data, (H*w0+h0/2)/h0, H)
-	if err != nil {
-		return texture{}, err
-	}
-	if b, ok = inkBounds(pix, w, h, stride); !ok {
-		return texture{}, errors.New("the SVG drew nothing")
-	}
-	px := cropRGBA(pix, stride, b)
-	mem := gdk.NewMemoryTexture(b.Dx(), b.Dy(), gdk.MemoryR8G8B8A8, glib.NewBytes(px), uint(b.Dx()*4))
-	return texture{tex: &mem.Texture, w: b.Dx(), h: b.Dy()}, nil
-}
-
-// rasterSVG renders data through gdk-pixbuf's SVG loader (librsvg), at
-// w×h when both are set, else at its natural size. The pixels are
-// non-premultiplied RGBA.
-func rasterSVG(data []byte, w, h int) (pix []byte, pw, ph, stride int, err error) {
-	loader, err := gdkpixbuf.NewPixbufLoaderWithType("svg")
-	if err != nil {
-		return nil, 0, 0, 0, err
-	}
-	if w > 0 && h > 0 {
-		loader.SetSize(w, h)
 	}
 	if err := loader.Write(data); err != nil {
 		_ = loader.Close()
-		return nil, 0, 0, 0, err
+		return texture{}, err
 	}
 	if err := loader.Close(); err != nil {
-		return nil, 0, 0, 0, err
+		return texture{}, err
 	}
 	pb := loader.Pixbuf()
 	if pb == nil {
-		return nil, 0, 0, 0, errors.New("the SVG loader returned no image")
+		return texture{}, errors.New("the PNG decoded to nothing")
 	}
-	if pb.NChannels() != 4 || !pb.HasAlpha() {
-		return nil, 0, 0, 0, errors.New("the SVG loader returned no alpha channel")
+	if pb.NChannels() != 4 || !pb.HasAlpha() || pb.BitsPerSample() != 8 {
+		return texture{}, errors.New("the logo is not 8-bit RGBA")
 	}
-	return pb.ReadPixelBytes().Data(), pb.Width(), pb.Height(), pb.Rowstride(), nil
+	plan := planLogo(pb.Width(), pb.Height(), height, scale)
+	if !plan.Native(pb.Width(), pb.Height()) {
+		pb = pb.ScaleSimple(plan.ScaleW, plan.ScaleH, gdkpixbuf.InterpHyper)
+		if pb == nil {
+			return texture{}, errors.New("scaling the logo failed")
+		}
+	}
+	px := cropRGBA(pb.ReadPixelBytes().Data(), pb.Rowstride(), box{X1: plan.ScaleW, Y1: plan.ScaleH})
+	px = padRGBA(px, plan.ScaleW, plan.ScaleH, plan.DevW)
+	mem := gdk.NewMemoryTexture(plan.DevW, plan.ScaleH, gdk.MemoryR8G8B8A8, glib.NewBytes(px), uint(plan.DevW*4))
+	return texture{tex: &mem.Texture, plan: plan}, nil
 }

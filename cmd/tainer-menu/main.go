@@ -55,6 +55,7 @@ type podInfo struct {
 	Name    string
 	Domain  string
 	Running bool
+	Ready   bool // stopped with its parts in place, so it starts fast
 }
 
 type app struct {
@@ -216,7 +217,11 @@ func (a *app) fold(e Event) bool {
 
 func podFromData(p PodData) podInfo {
 	// A partial pod has containers up, so it counts as running (as on the Mac).
-	return podInfo{Name: p.Name, Domain: p.Domain, Running: p.State == "running" || p.State == "partial"}
+	return podInfo{
+		Name: p.Name, Domain: p.Domain,
+		Running: p.State == "running" || p.State == "partial",
+		Ready:   p.State == "stopped" && p.Total > 0,
+	}
 }
 
 // applyEngine derives the app state from the last engine state and pod

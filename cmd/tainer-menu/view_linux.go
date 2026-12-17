@@ -157,7 +157,7 @@ func (m *menuWindow) brandHeader() gtk.Widgetter {
 	row.SetMarginEnd(8)
 	row.SetMarginTop(4)
 	row.SetMarginBottom(8)
-	m.tainerLogo = newLogo(logoTainerLight, logoTainerDark, true, tainerLogoHeight)
+	m.tainerLogo = newLogo(logoTainerLight, logoTainerDark, tainerLogoHeight)
 	row.Append(logoButton(m.tainerLogo, linkTainer))
 	m.chip = gtk.NewLabel("")
 	m.chip.AddCSSClass("tm-chip")
@@ -191,7 +191,7 @@ func (m *menuWindow) statusHeader() gtk.Widgetter {
 }
 
 func (m *menuWindow) footer() gtk.Widgetter {
-	m.cyber5Logo = newLogo(logoCyber5Light, logoCyber5Dark, false, cyber5LogoHeight)
+	m.cyber5Logo = newLogo(logoCyber5Light, logoCyber5Dark, cyber5LogoHeight)
 	b := logoButton(m.cyber5Logo, linkCyber5)
 	b.SetHAlign(gtk.AlignStart)
 	b.SetMarginStart(4)
@@ -311,7 +311,7 @@ func (m *menuWindow) podRow(r podRow) gtk.Widgetter {
 	if !r.Running {
 		row.AddCSSClass("tm-stopped")
 	}
-	icon := gtk.NewImageFromIconName(iconPod)
+	icon := gtk.NewImageFromIconName(podIcon(r))
 	icon.SetPixelSize(16)
 	if r.Running {
 		icon.AddCSSClass("tm-teal")
@@ -423,7 +423,7 @@ func logoButton(l *logo, link string) *gtk.Button {
 	b := gtk.NewButton()
 	b.AddCSSClass("flat")
 	b.AddCSSClass("tm-logo")
-	b.SetChild(l.pic)
+	b.SetChild(l.clamp)
 	b.SetCursorFromName("pointer")
 	b.ConnectClicked(func() { openURL(link) })
 	return b

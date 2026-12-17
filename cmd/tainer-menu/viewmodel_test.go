@@ -395,3 +395,39 @@ func TestViewModelConfirmTakesTheUpdateRowsPlace(t *testing.T) {
 		t.Fatalf("an answer restores them: %+v", answered)
 	}
 }
+
+// The Mac's pod symbol: a stopped pod whose parts are in place restarts fast
+// and shows the filled box; anything else shows the outline.
+func TestViewModelStoppedPodWithItsPartsShowsTheFilledBox(t *testing.T) {
+	cases := []struct {
+		data  PodData
+		ready bool
+	}{
+		{PodData{Name: "a", State: "stopped", Total: 3}, true},
+		{PodData{Name: "b", State: "stopped", Total: 0}, false},
+		{PodData{Name: "c", State: "running", Running: 3, Total: 3}, false},
+		{PodData{Name: "d", State: "partial", Running: 1, Total: 3}, false},
+	}
+	for _, c := range cases {
+		p := podFromData(c.data)
+		if p.Ready != c.ready {
+			t.Errorf("%s: Ready = %v, want %v", c.data.Name, p.Ready, c.ready)
+		}
+		v := buildView(snapshot{Engine: "healthy", Pods: []podInfo{p}})
+		if v.Rows[0].Ready != c.ready {
+			t.Errorf("%s: row Ready = %v, want %v", c.data.Name, v.Rows[0].Ready, c.ready)
+		}
+		want := iconPod
+		if c.ready {
+			want = iconPodReady
+		}
+		if got := podIcon(v.Rows[0]); got != want {
+			t.Errorf("%s: icon %q, want %q", c.data.Name, got, want)
+		}
+	}
+	// A project only the registry knows has never been set up: outline.
+	v := buildView(snapshot{Engine: "healthy", Listed: []listedProject{{Name: "new"}}})
+	if v.Rows[0].Ready || podIcon(v.Rows[0]) != iconPod {
+		t.Error("a registry-only project shows the outline box")
+	}
+}

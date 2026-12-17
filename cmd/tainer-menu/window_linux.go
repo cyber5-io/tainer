@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"sync/atomic"
@@ -26,7 +27,8 @@ import (
 // (the app grid while the sign-in copy runs) activates this one, which
 // presents the window, and exits.
 
-const appID = "io.cyber5.TainerMenu"
+// appID is the application id; a debug build may run beside the real one.
+var appID = "io.cyber5.TainerMenu"
 
 // All of these are touched on the GTK main loop only; other goroutines
 // reach them through glib.IdleAdd.
@@ -66,6 +68,7 @@ func runGTK(onReady, onExit func()) {
 		// The menu lives in the tray: no open window is no reason to quit.
 		gtkApp.Hold()
 		gtk.WindowSetDefaultIconName("tainer-menu")
+		installIcons()
 		installStyle()
 		go systray.Run(onReady, func() {
 			onExit()
@@ -78,6 +81,18 @@ func runGTK(onReady, onExit func()) {
 		}
 	})
 	gtkApp.Run(os.Args[:1])
+}
+
+// installIcons lays out tainer's own icons where the icon theme finds
+// them. Without them the rows show GTK's missing-icon glyph, so a failure
+// is reported, not fatal.
+func installIcons() {
+	dir := iconDir(os.Getenv("XDG_RUNTIME_DIR"), os.TempDir(), os.Getuid())
+	if err := writeIcons(iconFiles, dir); err != nil {
+		fmt.Fprintln(os.Stderr, "tainer-menu: icons:", err)
+		return
+	}
+	gtk.IconThemeGetForDisplay(gdk.DisplayGetDefault()).AddSearchPath(dir)
 }
 
 // installStyle loads tainer's accents for the current colour scheme and
@@ -122,4 +137,8 @@ func showPopup(a *app) {
 	}
 	menu.apply()
 	menu.win.Present()
+	afterPresent(menu)
 }
+
+// afterPresent is a hook for the debug build's snapshot harness.
+var afterPresent = func(*menuWindow) {}

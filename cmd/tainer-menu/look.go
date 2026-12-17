@@ -20,7 +20,7 @@ const (
 	// page size); podRowHeight is a row's height in logical pixels.
 	visibleRows  = 10
 	podRowHeight = 36
-	// The logos' heights in logical pixels, as on the Mac.
+	// The logos' heights in logical pixels, as on the Mac (height: 30 and 14).
 	tainerLogoHeight = 30
 	cyber5LogoHeight = 14
 )
@@ -117,26 +117,43 @@ func styleCSS(dark bool) string {
 	return s.String()
 }
 
-// Themed icon names. All ship with Adwaita, except adw-external-link,
-// which libadwaita carries in its own resources.
+// Icon names: tainer's own symbolic icons (assets/icons, see icons.go),
+// drawn after the Mac menu's symbols. The -symbolic suffix makes GTK
+// recolour them to the widget's text colour.
 const (
-	iconOpen      = "adw-external-link-symbolic"
-	iconRestart   = "system-reboot-symbolic"
-	iconStop      = "media-playback-stop-symbolic"
-	iconStart     = "media-playback-start-symbolic"
-	iconManage    = "preferences-system-symbolic"
-	iconPod       = "package-x-generic-symbolic"
-	iconDashboard = "view-app-grid-symbolic"
-	iconNewPod    = "list-add-symbolic"
-	iconFolder    = "folder-open-symbolic"
-	iconPulse     = "security-high-symbolic"
-	iconCheck     = "object-select-symbolic"
-	iconWarning   = "dialog-warning-symbolic"
-	iconQuit      = "system-shutdown-symbolic"
-	iconSync      = "view-refresh-symbolic"
-	iconDownload  = "software-update-available-symbolic"
-	iconCancel    = "window-close-symbolic"
+	iconOpen      = "tm-open-symbolic"
+	iconRestart   = "tm-restart-symbolic"
+	iconStop      = "tm-stop-symbolic"
+	iconStart     = "tm-start-symbolic"
+	iconManage    = "tm-manage-symbolic"
+	iconPod       = "tm-pod-symbolic"
+	iconPodReady  = "tm-pod-ready-symbolic"
+	iconDashboard = "tm-dashboard-symbolic"
+	iconNewPod    = "tm-new-pod-symbolic"
+	iconFolder    = "tm-folder-symbolic"
+	iconPulse     = "tm-pulse-symbolic"
+	iconCheck     = "tm-check-symbolic"
+	iconWarning   = "tm-warning-symbolic"
+	iconQuit      = "tm-quit-symbolic"
+	iconSync      = "tm-sync-symbolic"
+	iconDownload  = "tm-download-symbolic"
+	iconCancel    = "tm-cancel-symbolic"
 )
+
+// menuIcons is every icon the window names; each has its SVG.
+var menuIcons = []string{
+	iconOpen, iconRestart, iconStop, iconStart, iconManage, iconPod, iconPodReady, iconDashboard,
+	iconNewPod, iconFolder, iconPulse, iconCheck, iconWarning, iconQuit, iconSync, iconDownload, iconCancel,
+}
+
+// podIcon is the row's box, as on the Mac: filled for a stopped pod whose
+// parts are in place (it restarts fast), the outline otherwise.
+func podIcon(r podRow) string {
+	if r.Ready {
+		return iconPodReady
+	}
+	return iconPod
+}
 
 func actionIcon(a podAction) string {
 	switch a {
@@ -199,24 +216,6 @@ type box struct{ X0, Y0, X1, Y1 int }
 func (b box) Dx() int { return b.X1 - b.X0 }
 func (b box) Dy() int { return b.Y1 - b.Y0 }
 
-// inkBounds is the smallest box holding every pixel of an RGBA image whose
-// alpha is not zero; ok is false for a fully transparent image. The SVG
-// logo carries a margin around its ink that the Mac's rasters crop away.
-func inkBounds(pix []byte, w, h, stride int) (b box, ok bool) {
-	b = box{X0: w, Y0: h}
-	for y := 0; y < h; y++ {
-		row := pix[y*stride:]
-		for x := 0; x < w; x++ {
-			if row[x*4+3] == 0 {
-				continue
-			}
-			b.X0, b.X1 = min(b.X0, x), max(b.X1, x+1)
-			b.Y0, b.Y1 = min(b.Y0, y), max(b.Y1, y+1)
-		}
-	}
-	return b, b.X1 > b.X0
-}
-
 // cropRGBA copies b out of an RGBA image into a tightly packed one.
 func cropRGBA(pix []byte, stride int, b box) []byte {
 	out := make([]byte, 0, b.Dx()*b.Dy()*4)
@@ -226,11 +225,42 @@ func cropRGBA(pix []byte, stride int, b box) []byte {
 	return out
 }
 
-// renderHeight is the full-image height at which a picture whose ink is
-// inkFrac of its height draws that ink targetPx tall.
-func renderHeight(targetPx int, inkFrac float64) int {
-	if inkFrac <= 0 {
-		return targetPx
+// logoPlan lays a logo out at its Mac size: W×H logical pixels, drawn from
+// a ScaleW×ScaleH image on a DevW×(H×scale) texture, so the texture is
+// exactly the logical size times the scale and GTK draws it 1:1. A
+// fractional logical width becomes transparent padding, never resampling.
+type logoPlan struct {
+	W, H           int // logical
+	ScaleW, ScaleH int // the image, in device pixels
+	DevW           int // the texture's width, padding included
+}
+
+// planLogo plans a pxW×pxH raster shown h logical pixels tall at scale.
+func planLogo(pxW, pxH, h, scale int) logoPlan {
+	scale = max(scale, 1)
+	p := logoPlan{W: roundDiv(pxW*h, pxH), H: h, ScaleH: h * scale}
+	p.ScaleW = roundDiv(pxW*p.ScaleH, pxH)
+	p.DevW = p.W * scale
+	return p
+}
+
+// Native reports whether the plan uses a pxW×pxH raster's pixels as they are.
+func (p logoPlan) Native(pxW, pxH int) bool { return p.ScaleW == pxW && p.ScaleH == pxH }
+
+// roundDiv is a/b rounded half up, for positive a and b.
+func roundDiv(a, b int) int { return (2*a + b) / (2 * b) }
+
+// padRGBA widens a tightly packed w×h RGBA image to newW with transparent
+// pixels on the right.
+func padRGBA(pix []byte, w, h, newW int) []byte {
+	if newW <= w {
+		return pix
 	}
-	return int(float64(targetPx)/inkFrac + 0.5)
+	out := make([]byte, 0, newW*h*4)
+	pad := make([]byte, (newW-w)*4)
+	for y := 0; y < h; y++ {
+		out = append(out, pix[y*w*4:(y+1)*w*4]...)
+		out = append(out, pad...)
+	}
+	return out
 }

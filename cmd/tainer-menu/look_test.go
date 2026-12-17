@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -115,20 +113,6 @@ func rgbaImage(w, h, pad int) ([]byte, int) {
 	return make([]byte, stride*h), stride
 }
 
-func TestInkBoundsFindsTheOpaqueBox(t *testing.T) {
-	pix, stride := rgbaImage(10, 8, 3)
-	if _, ok := inkBounds(pix, 10, 8, stride); ok {
-		t.Fatal("a transparent image has no ink")
-	}
-	for _, p := range [][2]int{{2, 3}, {7, 5}, {4, 1}} {
-		pix[p[1]*stride+p[0]*4+3] = 10
-	}
-	b, ok := inkBounds(pix, 10, 8, stride)
-	if !ok || b != (box{X0: 2, Y0: 1, X1: 8, Y1: 6}) {
-		t.Fatalf("got %+v %v", b, ok)
-	}
-}
-
 func TestCropRGBAPacksTheBox(t *testing.T) {
 	pix, stride := rgbaImage(4, 3, 2)
 	for i := range pix {
@@ -144,29 +128,45 @@ func TestCropRGBAPacksTheBox(t *testing.T) {
 	}
 }
 
-func TestRenderHeightScalesTheInkToTarget(t *testing.T) {
-	// The tainer SVG's ink is 68 of its 80 units tall plus stroke.
-	if got := renderHeight(60, 0.85); got != 71 {
-		t.Errorf("got %d", got)
+func TestLogoPlanKeepsTheMacSizesAtEveryScale(t *testing.T) {
+	cases := []struct {
+		name               string
+		pxW, pxH, h, scale int
+		want               logoPlan
+	}{
+		// tainer: 264x60 @2x is 132x30 logical, the Mac's height 30.
+		{"tainer@1", 264, 60, 30, 1, logoPlan{W: 132, H: 30, ScaleW: 132, ScaleH: 30, DevW: 132}},
+		{"tainer@2", 264, 60, 30, 2, logoPlan{W: 132, H: 30, ScaleW: 264, ScaleH: 60, DevW: 264}},
+		// cyber5: 155x28 @2x is 77.5x14; the half pixel becomes padding, never resampling.
+		{"cyber5@1", 155, 28, 14, 1, logoPlan{W: 78, H: 14, ScaleW: 78, ScaleH: 14, DevW: 78}},
+		{"cyber5@2", 155, 28, 14, 2, logoPlan{W: 78, H: 14, ScaleW: 155, ScaleH: 28, DevW: 156}},
+		{"cyber5@3", 155, 28, 14, 3, logoPlan{W: 78, H: 14, ScaleW: 233, ScaleH: 42, DevW: 234}},
 	}
-	if got := renderHeight(30, 0); got != 30 {
-		t.Errorf("no ink fraction must fall back to the target, got %d", got)
+	for _, c := range cases {
+		got := planLogo(c.pxW, c.pxH, c.h, c.scale)
+		if got != c.want {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+		if got.DevW != got.W*c.scale || got.ScaleH != got.H*c.scale {
+			t.Errorf("%s: the texture must be exactly the logical size times the scale", c.name)
+		}
+		if got.ScaleW > got.DevW {
+			t.Errorf("%s: the drawing is wider than its texture", c.name)
+		}
+	}
+	if !planLogo(264, 60, 30, 2).Native(264, 60) || planLogo(264, 60, 30, 1).Native(264, 60) {
+		t.Error("only the 2x plan uses the @2x pixels as they are")
 	}
 }
 
-// The window embeds copies of the brand SVGs; they must not drift.
-func TestLogoSVGsMatchTheBrandSources(t *testing.T) {
-	for _, v := range []string{"dark", "light"} {
-		ours, err := os.ReadFile("assets/logo-tainer-" + v + ".svg")
-		if err != nil {
-			t.Fatal(err)
-		}
-		src, err := os.ReadFile("../../packaging/brand/tainer-logo-outlined-" + v + ".svg")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(ours, src) {
-			t.Errorf("assets/logo-tainer-%s.svg differs from packaging/brand; copy it again", v)
-		}
+func TestPadRGBAWidensWithTransparency(t *testing.T) {
+	pix := []byte{1, 2, 3, 4, 5, 6, 7, 8} // 1x2 image, one pixel per row
+	got := padRGBA(pix, 1, 2, 2)
+	want := []byte{1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8, 0, 0, 0, 0}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if got := padRGBA(pix, 1, 2, 1); !reflect.DeepEqual(got, pix) {
+		t.Fatalf("no padding must return the pixels as they are, got %v", got)
 	}
 }

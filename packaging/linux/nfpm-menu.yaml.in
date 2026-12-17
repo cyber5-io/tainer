@@ -21,8 +21,8 @@
 # The menu's GUI libraries are suggested, not recommended: apt installs
 # Recommends by default, which would drag a desktop stack onto every
 # headless server. GNOME desktops already ship all of these, so Suggests
-# only documents them. librsvg2-common is gdk-pixbuf's SVG loader, which
-# draws the tainer logo.
+# only documents them. The menu's own icons are SVGs, drawn through
+# gdk-pixbuf's SVG loader, hence librsvg2-common.
 suggests:
   - libgtk-4-1
   - libadwaita-1-0

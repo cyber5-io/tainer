@@ -98,6 +98,7 @@ type podRow struct {
 	Domain  string
 	Title   string // the domain when known, else the name
 	Running bool
+	Ready   bool // stopped with its parts in place (the Mac's filled box)
 	Busy    bool
 	Working string // accessible label while busy
 	Actions []podAction
@@ -212,7 +213,7 @@ func buildView(s snapshot) viewState {
 	}
 
 	for _, p := range all {
-		r := podRow{Name: p.Name, Domain: p.Domain, Title: p.Name, Running: p.Running}
+		r := podRow{Name: p.Name, Domain: p.Domain, Title: p.Name, Running: p.Running, Ready: p.Ready}
 		if p.Domain != "" {
 			r.Title = p.Domain
 		}
