@@ -27,6 +27,22 @@ func TestActivateInvokesTappedHandler(t *testing.T) {
 	}
 }
 
+func TestProvideXdgActivationTokenReachesTheApp(t *testing.T) {
+	defer func() { activationToken = nil }()
+	item := &leftRightNotifierItem{}
+	if err := item.ProvideXdgActivationToken("lost"); err != nil {
+		t.Fatalf("a token with no handler must still be accepted, got %v", err)
+	}
+	var got []string
+	SetOnActivationToken(func(tok string) { got = append(got, tok) })
+	if err := item.ProvideXdgActivationToken("tok-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "tok-1" {
+		t.Fatalf("handler got %v", got)
+	}
+}
+
 func TestItemIsMenuFalseOnlyWhenHandlerSet(t *testing.T) {
 	defer func() { tappedLeft = nil }()
 	isMenu := func() bool {

@@ -47,6 +47,10 @@ import (
 )
 
 func init() {
+	if dir := os.Getenv("TAINER_MENU_REPRO"); dir != "" {
+		initRepro(dir)
+		return
+	}
 	dir := os.Getenv("TAINER_MENU_SNAPSHOT")
 	if dir == "" {
 		return
@@ -124,5 +128,61 @@ func snap(m *menuWindow, dir, name string, log *os.File) {
 	defer C.free(unsafe.Pointer(path))
 	if C.tm_snap((*C.GtkWidget)(unsafe.Pointer(m.win.Native())), C.double(scale), path) == 0 {
 		fmt.Fprintln(log, name, "snapshot failed")
+	}
+}
+
+// With TAINER_MENU_REPRO=<dir> the menu opens its window and minimises it
+// 3s after every present, logging the window's state twice a second to
+// <dir>/state.txt for 42s while a script drives the tray from outside.
+func initRepro(dir string) {
+	appID = "io.cyber5.TainerMenuRepro"
+	if os.Getenv("TAINER_MENU_REPRO_OLD") != "" {
+		// The window logic before the fix: toggle closes, anything else presents.
+		decideWindow = func(exists, _, _, toggles bool) winAction {
+			switch {
+			case !exists:
+				return winOpen
+			case toggles:
+				return winClose
+			}
+			return winPresent
+		}
+		systray.SetOnActivationToken(nil)
+	}
+	ready := appReady
+	appReady = func(a *app) {
+		ready(a)
+		glib.TimeoutAdd(1500, func() bool { showPopup(a); return false })
+	}
+	log, _ := os.Create(filepath.Join(dir, "state.txt"))
+	ticking := false
+	afterPresent = func(m *menuWindow) {
+		fmt.Fprintf(log, "present %p\n", m)
+		glib.TimeoutAdd(3000, func() bool {
+			if menu != nil {
+				fmt.Fprintf(log, "minimize %p\n", menu)
+				menu.win.Minimize()
+			}
+			return false
+		})
+		if ticking {
+			return
+		}
+		ticking = true
+		ticks := 0
+		glib.TimeoutAdd(500, func() bool {
+			ticks++
+			if menu == nil {
+				fmt.Fprintf(log, "t=%.1f menu=nil\n", float64(ticks)/2)
+			} else {
+				fmt.Fprintf(log, "t=%.1f menu=%p visible=%v suspended=%v active=%v\n", float64(ticks)/2, menu, menu.win.IsVisible(), menu.win.IsSuspended(), menu.win.IsActive())
+			}
+			if ticks >= 84 {
+				log.Close()
+				systray.Quit()
+				return false
+			}
+			return true
+		})
 	}
 }

@@ -168,6 +168,17 @@ func SetOnTapped(f func()) {
 	handlersChanged()
 }
 
+// activationToken receives the host's XDG activation token, sent just
+// before a click so the app may raise its window (tainer fork).
+var activationToken func(token string)
+
+// SetOnActivationToken sets the handler for the token a host sends just
+// before Activate or a menu click (StatusNotifierItem's
+// ProvideXdgActivationToken). Hosts that send none never call it.
+func SetOnActivationToken(f func(token string)) {
+	activationToken = f
+}
+
 func SetOnSecondaryTapped(f func()) {
 	tappedRight = f
 	handlersChanged()

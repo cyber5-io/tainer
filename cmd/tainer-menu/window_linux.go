@@ -40,12 +40,20 @@ var (
 	gate    launchGate
 )
 
+// decideWindow is windowAction; the debug harness swaps it to replay the
+// old behaviour.
+var decideWindow = windowAction
+
+// hostToken is the tray host's activation token for the click in flight.
+var hostToken activationToken
+
 // refreshPending folds a burst of state changes into one redraw.
 var refreshPending atomic.Bool
 
 func init() {
 	slog.SetDefault(slog.New(quietGLib{Handler: slog.NewTextHandler(os.Stderr, nil), verbose: os.Getenv("G_MESSAGES_DEBUG") != ""}))
 	runApp = runGTK
+	systray.SetOnActivationToken(hostToken.set)
 	openPopup = func(a *app) { glib.IdleAdd(func() { togglePopup(a) }) }
 	presentPopup = func(a *app) { glib.IdleAdd(func() { showPopup(a) }) }
 	appReady = func(a *app) {
@@ -122,20 +130,36 @@ func scheduleRefresh() {
 	})
 }
 
-func togglePopup(a *app) {
-	if menu != nil {
+// togglePopup is the tray icon's click: it hides a shown window and shows
+// one that is closed or minimised.
+func togglePopup(a *app) { reveal(a, true) }
+
+// showPopup is the tray menu's Open tainer and a second launch: it only
+// ever shows the window.
+func showPopup(a *app) { reveal(a, false) }
+
+func reveal(a *app, toggles bool) {
+	token := hostToken.take()
+	exists := menu != nil
+	switch decideWindow(exists, exists && menu.win.IsSuspended(), exists && menu.win.IsActive(), toggles) {
+	case winClose:
 		menu.win.Close()
 		return
+	case winRecreate:
+		// Destroy, not Close: closing answers a pending restart question.
+		old := menu
+		menu = nil
+		old.win.Destroy()
 	}
-	showPopup(a)
-}
-
-func showPopup(a *app) {
 	if menu == nil {
 		menu = newMenuWindow(a)
 		go a.refreshList()
 	}
 	menu.apply()
+	if token != "" {
+		menu.win.SetStartupID(token)
+	}
+	menu.win.Unminimize()
 	menu.win.Present()
 	afterPresent(menu)
 }
