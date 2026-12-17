@@ -298,8 +298,13 @@ func computeDeleteSet(t *deleteTarget, tier DeleteTier, planning bool) deleteSet
 			rm(in("app"), true, "")
 		} else {
 			keep(in("app"), noteAdopted)
-			for _, f := range t.starterFiles() {
-				rm(in(filepath.FromSlash(f)), false, noteStarter)
+			// Starter files are reached through app/, so only a real
+			// directory will do: through a symlinked app/ they'd be the
+			// link target's files, somewhere outside the project.
+			if isRealDir(in("app")) {
+				for _, f := range t.starterFiles() {
+					rm(in(filepath.FromSlash(f)), false, noteStarter)
+				}
 			}
 		}
 
@@ -523,8 +528,8 @@ func Delete(ctx context.Context, eng *engine.Client, podName string, tier Delete
 
 // safeRemovalPath is the last check before a removal: the path is either a
 // per-pod path in tainer's own config, or sits inside the project folder
-// (one level down, or inside app/ for starter files) and is never the
-// folder itself.
+// (one level down, or inside a real, non-symlinked app/ for starter files)
+// and is never the folder itself.
 func safeRemovalPath(t *deleteTarget, p string) bool {
 	switch p {
 	case SecretsPath(t.name), filepath.Join(config.SSHPiperDir(), t.name), config.BackupProjectDir(t.name):
@@ -537,8 +542,19 @@ func safeRemovalPath(t *deleteTarget, p string) bool {
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
 		return false
 	}
-	parent := filepath.Dir(rel)
-	return parent == "." || parent == "app"
+	switch filepath.Dir(rel) {
+	case ".":
+		return true
+	case "app":
+		return isRealDir(filepath.Join(t.dir, "app"))
+	}
+	return false
+}
+
+// isRealDir reports whether p is a directory itself, not a symlink to one.
+func isRealDir(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && fi.IsDir()
 }
 
 // exportForDelete dumps the database into data/<name>-<UTC ts>.sql. It

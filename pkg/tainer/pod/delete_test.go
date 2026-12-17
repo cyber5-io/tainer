@@ -2,7 +2,9 @@ package pod
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -219,18 +221,38 @@ func TestCleanKeepsDataAndExport(t *testing.T) {
 	}
 }
 
-// snapshot lists every path under root (relative), so a test can assert
-// that nothing at all changed.
+// snapshot records every entry under root (relative path, mode, size, and
+// the content hash or link target), so a test can assert that nothing at
+// all changed: not a name, not a byte, not a file swapped for a link.
 func snapshot(t *testing.T, root string) []string {
 	t.Helper()
 	var out []string
-	_ = filepath.Walk(root, func(p string, _ os.FileInfo, err error) error {
-		if err == nil {
-			rel, _ := filepath.Rel(root, p)
-			out = append(out, rel)
+	err := filepath.Walk(root, func(p string, fi os.FileInfo, err error) error {
+		if err != nil {
+			return err
 		}
+		rel, _ := filepath.Rel(root, p)
+		entry := fmt.Sprintf("%s %v %d", rel, fi.Mode(), fi.Size())
+		switch {
+		case fi.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			entry += " -> " + target
+		case fi.Mode().IsRegular():
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			entry += fmt.Sprintf(" %x", sha256.Sum256(b))
+		}
+		out = append(out, entry)
 		return nil
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	sort.Strings(out)
 	return out
 }
@@ -541,3 +563,66 @@ func TestCleanAndNukeRefuseDangerousFolders(t *testing.T) {
 		})
 	}
 }
+
+func TestNukeNeverFollowsASymlinkedAppForStarterFiles(t *testing.T) {
+	created := []string{"tainer.yaml", "app/package.json", "app/server.js"}
+	f := newDelFixture(t, delManifestNoDB, nil, &created)
+	outside := t.TempDir()
+	for _, n := range []string{"package.json", "server.js"} {
+		mustWrite(t, filepath.Join(outside, n), "the user's real "+n)
+	}
+	if err := os.Symlink(outside, f.p("app")); err != nil {
+		t.Fatal(err)
+	}
+	remove, _, err := DeletePlan(f.name, TierNuke)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range remove {
+		if strings.HasPrefix(it.Path, f.p("app")+string(filepath.Separator)) {
+			t.Errorf("plan removes %s through a symlinked app/", it.Path)
+		}
+	}
+	rep, err := Delete(context.Background(), nil, f.name, TierNuke)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"package.json", "server.js"} {
+		if b, err := os.ReadFile(filepath.Join(outside, n)); err != nil || string(b) != "the user's real "+n {
+			t.Errorf("%s outside the project was touched: %q, %v", n, b, err)
+		}
+	}
+	if !exists(f.p("app")) {
+		t.Error("an unrecorded symlinked app/ must stay")
+	}
+	if it, ok := itemFor(rep.Kept, f.p("app")); !ok || it.Note != noteAdopted {
+		t.Errorf("app/ not kept as adopted: %+v %v", it, ok)
+	}
+}
+
+func TestSnapshotSeesContentChanges(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "tainer.yaml"), "version: 2\n")
+	mustWrite(t, filepath.Join(dir, ".gitignore"), "a\n")
+	before := snapshot(t, dir)
+
+	mustWrite(t, filepath.Join(dir, "tainer.yaml"), "version: 3\n")
+	if same(snapshot(t, dir), before) {
+		t.Error("an edited file of the same size went unnoticed")
+	}
+	mustWrite(t, filepath.Join(dir, "tainer.yaml"), "version: 2\n")
+	if !same(snapshot(t, dir), before) {
+		t.Fatal("restoring the bytes should restore the snapshot")
+	}
+	if err := os.Remove(filepath.Join(dir, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "tainer.yaml"), filepath.Join(dir, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	if same(snapshot(t, dir), before) {
+		t.Error("a file replaced by a symlink went unnoticed")
+	}
+}
+
+func same(a, b []string) bool { return strings.Join(a, "\n") == strings.Join(b, "\n") }
