@@ -3,6 +3,7 @@
 package main
 
 import (
+	"log/slog"
 	"os"
 	"sync/atomic"
 
@@ -40,6 +41,7 @@ var (
 var refreshPending atomic.Bool
 
 func init() {
+	slog.SetDefault(slog.New(quietGLib{Handler: slog.NewTextHandler(os.Stderr, nil), verbose: os.Getenv("G_MESSAGES_DEBUG") != ""}))
 	runApp = runGTK
 	openPopup = func(a *app) { glib.IdleAdd(func() { togglePopup(a) }) }
 	presentPopup = func(a *app) { glib.IdleAdd(func() { showPopup(a) }) }
