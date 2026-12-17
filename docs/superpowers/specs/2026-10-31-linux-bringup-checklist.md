@@ -190,6 +190,6 @@ Known deviations, by design: **the menu is a regular window, not a popover** —
 - [ ] Tray recovery after the picker: use Open Existing Project… once, then `gnome-extensions disable` and `enable` the tray extension — the icon comes back without relaunching.
 - [ ] Doctor on Debian GNOME (when available): with `appindicatorsupport@rgcjonas.gmail.com` enabled the card is OK; disabled, `tainer doctor --fix` enables that one. On a console or ssh login (no desktop session) there is no menu card at all.
 - [ ] Notifications show tainer's icon and title "tainer".
-- [ ] 0 pods: empty state line, window shrinks to fit. 20 pods: list scrolls, window height capped at ten rows; the window grows and shrinks as pods come and go while it is open.
+- [ ] 0 pods: empty state line, window shrinks to fit. 20 pods: list scrolls, window height capped at ten rows; the window grows and shrinks as pods come and go while it is open. Known X11 limitation: in an X11 (or Xwayland, `GDK_BACKEND=x11`) session the open window does not grow when pods are added (the list scrolls instead) until it is reopened; Wayland, the Ubuntu default, resizes live. Parked for the RedHat/SUSE round.
 - [ ] Autostart: log out and back in — the icon is there without launching anything.
 - [ ] Record results inline here; failures become fix rounds on the branch.
