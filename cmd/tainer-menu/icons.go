@@ -6,7 +6,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
 )
 
 // The window's icons ship inside the binary and are laid out at startup
@@ -16,13 +15,14 @@ import (
 //go:embed assets/icons/*.svg
 var iconFiles embed.FS
 
-// iconDir is where the icons go: the session's runtime directory, or a
-// per-user temp directory when there is none.
-func iconDir(runtimeDir, tmp string, uid int) string {
+// iconDir is where the icons go: the session's runtime directory (private
+// to the user by design), or else a fresh temp directory of our own. Never
+// a fixed /tmp path, which another local user could create first.
+func iconDir(runtimeDir string) (string, error) {
 	if runtimeDir != "" {
-		return filepath.Join(runtimeDir, "tainer-menu", "icons")
+		return filepath.Join(runtimeDir, "tainer-menu", "icons"), nil
 	}
-	return filepath.Join(tmp, "tainer-menu-"+strconv.Itoa(uid), "icons")
+	return os.MkdirTemp("", "tainer-menu-icons-")
 }
 
 // writeIcons copies every embedded icon into dir, replacing what an

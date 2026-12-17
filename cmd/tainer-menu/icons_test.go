@@ -133,10 +133,32 @@ func TestWriteIconsLaysOutEveryIconPrivately(t *testing.T) {
 }
 
 func TestIconDirPrefersTheRuntimeDir(t *testing.T) {
-	if got := iconDir("/run/user/1000", "/tmp", 1000); got != "/run/user/1000/tainer-menu/icons" {
-		t.Errorf("got %q", got)
+	got, err := iconDir("/run/user/1000")
+	if err != nil || got != "/run/user/1000/tainer-menu/icons" {
+		t.Errorf("got %q, %v", got, err)
 	}
-	if got := iconDir("", "/tmp", 1000); got != "/tmp/tainer-menu-1000/icons" {
-		t.Errorf("got %q", got)
+}
+
+// Without a runtime directory the icons go to a fresh temp directory of
+// our own: a fixed /tmp path is one another local user could plant first.
+func TestIconDirFallbackIsFreshAndOurs(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	a, err := iconDir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := iconDir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b {
+		t.Fatalf("two starts got the same guessable directory %q", a)
+	}
+	st, err := os.Lstat(a)
+	if err != nil || !st.IsDir() || st.Mode().Perm() != 0o700 {
+		t.Fatalf("fallback dir %q: %v, %v", a, st, err)
+	}
+	if err := writeIcons(iconFiles, a); err != nil {
+		t.Fatalf("icons can't be written to the fallback: %v", err)
 	}
 }

@@ -95,8 +95,11 @@ func runGTK(onReady, onExit func()) {
 // them. Without them the rows show GTK's missing-icon glyph, so a failure
 // is reported, not fatal.
 func installIcons() {
-	dir := iconDir(os.Getenv("XDG_RUNTIME_DIR"), os.TempDir(), os.Getuid())
-	if err := writeIcons(iconFiles, dir); err != nil {
+	dir, err := iconDir(os.Getenv("XDG_RUNTIME_DIR"))
+	if err == nil {
+		err = writeIcons(iconFiles, dir)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "tainer-menu: icons:", err)
 		return
 	}
