@@ -102,8 +102,9 @@ func (r Report) Counts() (ok, warn, fail, skip int) {
 // Options configures a doctor run.
 type Options struct {
 	// Fix applies safe recoveries: start cyberstackd when it's down,
-	// re-ensure the router containers. It never touches pod state or
-	// anything requiring sudo — those stay as hints.
+	// re-ensure the router containers, clear containers no project owns.
+	// It never touches a registered pod's state or anything requiring
+	// sudo — those stay as hints.
 	Fix bool
 
 	// HTTPTimeout bounds each per-pod HTTP probe. Zero means 5s.
@@ -175,6 +176,7 @@ func Run(ctx context.Context, opts Options) Report {
 	d.checkLoginItem(ctx)
 	d.checkBackup(ctx)
 	d.checkPods(ctx, eng)
+	d.checkOrphans(ctx, eng)
 	d.checkStaleRegistrations()
 
 	return d.report
