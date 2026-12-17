@@ -1,0 +1,236 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+// The window's look, kept free of GTK so it is testable anywhere: the
+// brand colours (Theme.swift's hex values), the stylesheet built from
+// them, the themed icon names, and the logo trimming. Everything else
+// is Adwaita's: the window background, text colours, fonts and button
+// shapes follow the desktop.
+
+const (
+	windowTitle = "tainer menu"
+	// windowWidth is the window's fixed width in logical pixels: the Mac's
+	// 340-point popover at GNOME's larger default text.
+	windowWidth = 400
+	// visibleRows is how many pods show before the list scrolls (the Mac's
+	// page size); podRowHeight is a row's height in logical pixels.
+	visibleRows  = 10
+	podRowHeight = 36
+	// The logos' heights in logical pixels, as on the Mac.
+	tainerLogoHeight = 30
+	cyber5LogoHeight = 14
+)
+
+type rgba struct {
+	R, G, B uint8
+	A       float64
+}
+
+func hex(v uint32) rgba { return rgba{uint8(v >> 16), uint8(v >> 8), uint8(v), 1} }
+
+func (c rgba) alpha(a float64) rgba { c.A = a; return c }
+
+func (c rgba) css() string {
+	if c.A >= 1 {
+		return fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B)
+	}
+	return fmt.Sprintf("rgba(%d,%d,%d,%g)", c.R, c.G, c.B, c.A)
+}
+
+// brand is the slice of the Mac's palette the window keeps: the accents.
+type brand struct {
+	teal, link, chipFill rgba
+}
+
+var (
+	darkBrand  = brand{teal: hex(0x00D4AA), link: hex(0x4E9EF4), chipFill: hex(0xFFFFFF).alpha(0.07)}
+	lightBrand = brand{teal: hex(0x089E80), link: hex(0x2563EB), chipFill: hex(0x000000).alpha(0.06)}
+)
+
+// pillColors are the status pill's foreground, fill and stroke.
+func pillColors(t pillTone, dark bool) (fg, fill, stroke rgba) {
+	switch t {
+	case toneHealthy:
+		if dark {
+			return hex(0x00D4AA), hex(0x00D4AA).alpha(0.14), hex(0x00D4AA).alpha(0.3)
+		}
+		return hex(0x067A64), hex(0x00B894).alpha(0.13), hex(0x00B894).alpha(0.35)
+	case toneUnreachable:
+		fg = hex(0xC0302A)
+		if dark {
+			fg = hex(0xFF6A5F)
+		}
+		return fg, hex(0xFF453A).alpha(0.14), hex(0xFF453A).alpha(0.35)
+	default:
+		fg = hex(0xC2410C)
+		if dark {
+			fg = hex(0xFF6B35)
+		}
+		return fg, hex(0xFF6B35).alpha(0.14), hex(0xFF6B35).alpha(0.35)
+	}
+}
+
+// toneClass is the CSS class that colours the pill for t.
+func toneClass(t pillTone) string {
+	switch t {
+	case toneHealthy:
+		return "tm-healthy"
+	case toneUnreachable:
+		return "tm-unreachable"
+	}
+	return "tm-recovering"
+}
+
+var allTones = []pillTone{toneHealthy, toneRecovering, toneUnreachable}
+
+// styleCSS is the stylesheet for one colour scheme. It only adds tainer's
+// accents and shapes on top of Adwaita.
+func styleCSS(dark bool) string {
+	b := lightBrand
+	if dark {
+		b = darkBrand
+	}
+	var s strings.Builder
+	fmt.Fprintf(&s, ".tm-teal { color: %s; }\n", b.teal.css())
+	fmt.Fprintf(&s, ".tm-link { color: %s; }\n", b.link.css())
+	fmt.Fprintf(&s, ".tm-chip { border-radius: 999px; padding: 1px 8px; background-color: %s; font-size: 0.85em; font-weight: 600; }\n", b.chipFill.css())
+	s.WriteString(".tm-pill { border-radius: 999px; padding: 2px 9px; border-width: 1px; border-style: solid; }\n")
+	s.WriteString(".tm-pill label { font-size: 0.8em; font-weight: 800; letter-spacing: 0.04em; }\n")
+	s.WriteString(".tm-dot { min-width: 6px; min-height: 6px; border-radius: 999px; }\n")
+	for _, t := range allTones {
+		fg, fill, stroke := pillColors(t, dark)
+		fmt.Fprintf(&s, ".tm-pill.%s { color: %s; background-color: %s; border-color: %s; }\n", toneClass(t), fg.css(), fill.css(), stroke.css())
+		fmt.Fprintf(&s, ".tm-pill.%s .tm-dot { background-color: %s; }\n", toneClass(t), fg.css())
+	}
+	s.WriteString(".tm-item { padding: 6px 8px; border-radius: 8px; font-weight: 500; }\n")
+	s.WriteString(".tm-item.tm-strong { font-weight: 600; }\n")
+	s.WriteString(".tm-heading { font-size: 0.8em; font-weight: 700; letter-spacing: 0.06em; }\n")
+	s.WriteString(".tm-pod { border-radius: 8px; padding: 0 2px 0 8px; }\n")
+	s.WriteString(".tm-pod.tm-stopped { opacity: 0.75; }\n")
+	s.WriteString(".tm-pod-title { font-weight: 600; }\n")
+	s.WriteString(".tm-act { min-width: 28px; min-height: 28px; padding: 0; border-radius: 6px; }\n")
+	s.WriteString(".tm-logo { padding: 2px; min-height: 0; min-width: 0; }\n")
+	return s.String()
+}
+
+// Themed icon names. All ship with Adwaita, except adw-external-link,
+// which libadwaita carries in its own resources.
+const (
+	iconOpen      = "adw-external-link-symbolic"
+	iconRestart   = "system-reboot-symbolic"
+	iconStop      = "media-playback-stop-symbolic"
+	iconStart     = "media-playback-start-symbolic"
+	iconManage    = "preferences-system-symbolic"
+	iconPod       = "package-x-generic-symbolic"
+	iconDashboard = "view-app-grid-symbolic"
+	iconNewPod    = "list-add-symbolic"
+	iconFolder    = "folder-open-symbolic"
+	iconPulse     = "security-high-symbolic"
+	iconCheck     = "object-select-symbolic"
+	iconWarning   = "dialog-warning-symbolic"
+	iconQuit      = "system-shutdown-symbolic"
+	iconSync      = "view-refresh-symbolic"
+	iconDownload  = "software-update-available-symbolic"
+	iconCancel    = "window-close-symbolic"
+)
+
+func actionIcon(a podAction) string {
+	switch a {
+	case actOpen:
+		return iconOpen
+	case actRestart:
+		return iconRestart
+	case actStop:
+		return iconStop
+	case actStart:
+		return iconStart
+	case actUpdate:
+		return iconDownload
+	}
+	return iconManage
+}
+
+func symbolIcon(s rowSymbol) string {
+	switch s {
+	case symbolCheck:
+		return iconCheck
+	case symbolWarning:
+		return iconWarning
+	case symbolSync:
+		return iconSync
+	case symbolDownload:
+		return iconDownload
+	}
+	return iconPulse
+}
+
+// actionClass is the tint class of a row's action button; "" keeps
+// Adwaita's own icon colour.
+func actionClass(a podAction) string {
+	switch {
+	case a == actUpdate:
+		return "tm-link"
+	case a.teal():
+		return "tm-teal"
+	}
+	return ""
+}
+
+// countsMarkup is the status line as Pango markup, its numbers in bold.
+func countsMarkup(line string) string {
+	var s strings.Builder
+	for _, seg := range countSegments(line) {
+		t := markupEscaper.Replace(seg.Text)
+		if seg.Emphasised {
+			t = "<b>" + t + "</b>"
+		}
+		s.WriteString(t)
+	}
+	return s.String()
+}
+
+// box is a pixel rectangle, max exclusive.
+type box struct{ X0, Y0, X1, Y1 int }
+
+func (b box) Dx() int { return b.X1 - b.X0 }
+func (b box) Dy() int { return b.Y1 - b.Y0 }
+
+// inkBounds is the smallest box holding every pixel of an RGBA image whose
+// alpha is not zero; ok is false for a fully transparent image. The SVG
+// logo carries a margin around its ink that the Mac's rasters crop away.
+func inkBounds(pix []byte, w, h, stride int) (b box, ok bool) {
+	b = box{X0: w, Y0: h}
+	for y := 0; y < h; y++ {
+		row := pix[y*stride:]
+		for x := 0; x < w; x++ {
+			if row[x*4+3] == 0 {
+				continue
+			}
+			b.X0, b.X1 = min(b.X0, x), max(b.X1, x+1)
+			b.Y0, b.Y1 = min(b.Y0, y), max(b.Y1, y+1)
+		}
+	}
+	return b, b.X1 > b.X0
+}
+
+// cropRGBA copies b out of an RGBA image into a tightly packed one.
+func cropRGBA(pix []byte, stride int, b box) []byte {
+	out := make([]byte, 0, b.Dx()*b.Dy()*4)
+	for y := b.Y0; y < b.Y1; y++ {
+		out = append(out, pix[y*stride+b.X0*4:y*stride+b.X1*4]...)
+	}
+	return out
+}
+
+// renderHeight is the full-image height at which a picture whose ink is
+// inkFrac of its height draws that ink targetPx tall.
+func renderHeight(targetPx int, inkFrac float64) int {
+	if inkFrac <= 0 {
+		return targetPx
+	}
+	return int(float64(targetPx)/inkFrac + 0.5)
+}

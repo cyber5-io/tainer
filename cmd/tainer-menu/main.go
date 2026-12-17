@@ -18,11 +18,23 @@ import (
 
 var version = "dev"
 
-// openPopup toggles tainer's own window; window.go assigns it on Linux.
-var openPopup = func(*app) {}
+// openPopup toggles tainer's own window and presentPopup brings it up;
+// window_linux.go assigns both.
+var (
+	openPopup    = func(*app) {}
+	presentPopup = func(*app) {}
+)
+
+// runApp runs the tray (and on Linux the window's main loop) until quit.
+// window_linux.go swaps in the GTK application; elsewhere it is the tray
+// alone.
+var runApp = func(onReady, onExit func()) { systray.Run(onReady, onExit) }
+
+// appReady hands the window layer the app once the tray is up.
+var appReady = func(*app) {}
 
 // onStateChanged tells an open window to redraw. It is called with a.mu
-// released, so a frame in flight can take the lock.
+// released, so the redraw can take the lock.
 var onStateChanged = func() {}
 
 const (
@@ -107,15 +119,12 @@ func main() {
 		fmt.Println(version)
 		return
 	}
-	if !firstInstance(instance) {
-		return
-	}
 	// Set before Run, so the item goes on the bus already saying it is
 	// not a menu: hosts then send a left click to Activate. A tap before
 	// onReady waits in openRequests.
 	systray.SetOnTapped(requestOpen)
 	ctx, cancel := context.WithCancel(context.Background())
-	systray.Run(func() { onReady(ctx) }, cancel)
+	runApp(func() { onReady(ctx) }, cancel)
 	// give runWatch's cancel path a moment to reap the watch child.
 	time.Sleep(200 * time.Millisecond)
 }
@@ -124,12 +133,13 @@ func onReady(ctx context.Context) {
 	a := &app{icons: buildTrayIcons(runtime.GOOS, os.Getenv("TAINER_MENU_ICON")), ctx: ctx, cli: tainerCLI}
 	a.setBarIcon(a.icons.idle, a.icons.idleTemplate)
 	systray.SetTooltip("tainer")
+	appReady(a)
 
 	open := systray.AddMenuItem("Open tainer", "")
 	quit := systray.AddMenuItem("Quit tainer menu", "")
 	go func() {
 		for range open.ClickedCh {
-			openPopup(a)
+			presentPopup(a)
 		}
 	}()
 	go func() {
@@ -143,7 +153,6 @@ func onReady(ctx context.Context) {
 	}()
 
 	go startTrayHeal()
-	warmFonts()
 
 	go func() {
 		_ = runWatch(ctx, tainerCLI, a.onEvent)

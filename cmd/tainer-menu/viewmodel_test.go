@@ -220,16 +220,6 @@ func TestViewModelLinks(t *testing.T) {
 	}
 }
 
-func TestViewModelColorSchemeIsLightUnlessDarkIsAsked(t *testing.T) {
-	// The portal's color-scheme: 0 no preference (stock GNOME light), 1 prefer dark, 2 prefer light.
-	cases := map[any]bool{uint32(1): true, uint32(2): false, uint32(0): false, nil: false, "dark": false}
-	for in, want := range cases {
-		if got := schemeIsDark(in); got != want {
-			t.Errorf("%#v: got %v, want %v", in, got, want)
-		}
-	}
-}
-
 func TestViewModelListedProjectsJoinAsStoppedRows(t *testing.T) {
 	v := buildView(snapshot{
 		Engine: "healthy",
