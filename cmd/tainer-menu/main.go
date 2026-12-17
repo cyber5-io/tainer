@@ -120,6 +120,7 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	markStarted()
 	// Set before Run, so the item goes on the bus already saying it is
 	// not a menu: hosts then send a left click to Activate. A tap before
 	// onReady waits in openRequests.

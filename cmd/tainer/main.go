@@ -44,6 +44,7 @@ import (
 	"github.com/cyber5-io/tainer/pkg/tainer/gitsetup"
 	"github.com/cyber5-io/tainer/pkg/tainer/initcmd"
 	"github.com/cyber5-io/tainer/pkg/tainer/manifest"
+	"github.com/cyber5-io/tainer/pkg/tainer/menulaunch"
 	"github.com/cyber5-io/tainer/pkg/tainer/networkcmd"
 	"github.com/cyber5-io/tainer/pkg/tainer/pod"
 	"github.com/cyber5-io/tainer/pkg/tainer/progress"
@@ -60,6 +61,9 @@ var version = "dev"
 
 func main() {
 	tui.SetVersion(version)
+	// Linux: the first command in a desktop session starts the menu app.
+	// Its one line goes to stderr, so JSON output stays clean.
+	menulaunch.MaybeStart(os.Stderr)
 	if len(os.Args) < 2 {
 		// A brand-new user's first bare `tainer` gets the welcome
 		// screen instead of the usage dump — exactly once, and only
