@@ -77,3 +77,20 @@ func TestListLoopRefreshesAtOnceThenOnItsInterval(t *testing.T) {
 		t.Fatal("the loop must stop when the app quits")
 	}
 }
+
+func TestRefreshListDropsRowsTheRegistryForgot(t *testing.T) {
+	record(t)
+	a := &app{ctx: context.Background(), pods: []podInfo{{Name: "x"}, {Name: "y"}}}
+
+	a.cli = fakeCLI(t, `echo '{"v":1,"error":{"code":"x","message":"nope"}}'; exit 1`)
+	a.refreshList()
+	if got := a.snapshot().Pods; len(got) != 2 {
+		t.Fatalf("a failed refresh keeps every row, got %+v", got)
+	}
+
+	a.cli = fakeCLI(t, `echo '{"v":1,"projects":[{"name":"x"}]}'`)
+	a.refreshList()
+	if got := a.snapshot().Pods; len(got) != 1 || got[0].Name != "x" {
+		t.Fatalf("only the registered pod stays, got %+v", got)
+	}
+}

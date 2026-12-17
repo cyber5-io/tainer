@@ -55,8 +55,25 @@ func (a *app) refreshList() {
 	}
 	a.mu.Lock()
 	a.listed = projects
+	a.prunePods(projects)
 	a.mu.Unlock()
 	onStateChanged()
+}
+
+// prunePods drops stream rows whose pod the registry no longer lists, so
+// a deleted pod leaves the menu. Caller holds a.mu.
+func (a *app) prunePods(listed []listedProject) {
+	known := make(map[string]bool, len(listed))
+	for _, p := range listed {
+		known[p.Name] = true
+	}
+	kept := a.pods[:0]
+	for _, p := range a.pods {
+		if known[p.Name] {
+			kept = append(kept, p)
+		}
+	}
+	a.pods = kept
 }
 
 // runListLoop refreshes at once, then every listInterval until ctx ends.
