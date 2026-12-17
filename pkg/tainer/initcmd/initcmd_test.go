@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/cyber5-io/tainer/pkg/tainer/manifest"
+	"github.com/cyber5-io/tainer/pkg/tainer/registry"
 )
 
 // isolateRegistry points the project registry at a throwaway directory.
@@ -310,5 +311,49 @@ func TestRunWordPressKeepsMariaDB(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "db")); err != nil {
 		t.Errorf("db/ should exist for wordpress: %v", err)
+	}
+}
+
+func TestInitRecordsCreatedFiles(t *testing.T) {
+	isolateRegistry(t)
+	dir := t.TempDir()
+	if _, err := RunIn(Options{Type: manifest.TypeNodeJS, Name: "rec"}, dir); err != nil {
+		t.Fatal(err)
+	}
+	p, ok := registry.Get("rec")
+	if !ok || p.CreatedFiles == nil {
+		t.Fatalf("no created-files record: ok=%v", ok)
+	}
+	have := map[string]bool{}
+	for _, f := range *p.CreatedFiles {
+		have[f] = true
+	}
+	for _, want := range []string{"tainer.yaml", "app/", "data/", ".env", "app/package.json", "app/server.js"} {
+		if !have[want] {
+			t.Errorf("record missing %q: %v", want, *p.CreatedFiles)
+		}
+	}
+}
+
+func TestInitRecordsAdoptedAsAbsent(t *testing.T) {
+	isolateRegistry(t)
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "app"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("FOO=bar\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RunIn(Options{Type: manifest.TypeNodeJS, Name: "adopt"}, dir); err != nil {
+		t.Fatal(err)
+	}
+	p, ok := registry.Get("adopt")
+	if !ok || p.CreatedFiles == nil {
+		t.Fatalf("record must be non-nil: ok=%v", ok)
+	}
+	for _, f := range *p.CreatedFiles {
+		if f == "app/" || f == ".env" {
+			t.Errorf("adopted %q must not be recorded: %v", f, *p.CreatedFiles)
+		}
 	}
 }

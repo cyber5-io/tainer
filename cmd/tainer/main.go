@@ -1175,6 +1175,12 @@ func runInitWizard() {
 			fmt.Println("  " + tui.MarkWarn() + "git init failed: " + err.Error())
 		} else {
 			fmt.Println("  " + tui.MarkSuccess() + "git repository initialised")
+			if p, ok := registry.Get(res.Name); ok && p.CreatedFiles != nil {
+				files := append(append([]string{}, *p.CreatedFiles...), ".git/")
+				if err := registry.SetCreatedFiles(res.Name, files); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: could not record created files: %v\n", err)
+				}
+			}
 		}
 	}
 

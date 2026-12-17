@@ -239,6 +239,18 @@ func RunIn(opts Options, dir string) (*RunResult, error) {
 	}
 	res.Steps = append(res.Steps, Step{Action: gitAction, Kind: KindGitignore, Path: ".gitignore"})
 
+	// Record exactly what this run created, so deleting the pod later
+	// removes only tainer's own files. Non-fatal, like registry.Add above.
+	created := []string{}
+	for _, s := range res.Steps {
+		if s.Action == StepCreated && (s.Kind == KindFile || s.Kind == KindDir) {
+			created = append(created, s.Path)
+		}
+	}
+	if err := registry.SetCreatedFiles(name, created); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not record created files: %v\n", err)
+	}
+
 	return res, nil
 }
 
