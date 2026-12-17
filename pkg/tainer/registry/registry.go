@@ -191,7 +191,8 @@ func SetCreatedFiles(name string, files []string) error {
 		if !ok {
 			return false, fmt.Errorf("project %q is not registered", name)
 		}
-		p.CreatedFiles = &files
+		stored := append([]string{}, files...)
+		p.CreatedFiles = &stored
 		r.Projects[name] = p
 		return true, nil
 	})

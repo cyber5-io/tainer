@@ -291,3 +291,21 @@ func TestAddPreservesProvenanceAndMetadata(t *testing.T) {
 		t.Errorf("CreatedFiles = %v, want [app/ .env] preserved", p.CreatedFiles)
 	}
 }
+
+func TestSetCreatedFilesNilIsEmptyRecord(t *testing.T) {
+	setupTestRegistry(t)
+	if err := Add("my-client", "/tmp/projects/my-client", "wordpress", "my-client.tainer.me"); err != nil {
+		t.Fatal(err)
+	}
+	var none []string
+	if err := SetCreatedFiles("my-client", none); err != nil {
+		t.Fatalf("SetCreatedFiles(nil) error: %v", err)
+	}
+	p, _ := Get("my-client")
+	if p.CreatedFiles == nil {
+		t.Fatal("nil slice lost the record: CreatedFiles = nil after SetCreatedFiles(nil)")
+	}
+	if len(*p.CreatedFiles) != 0 {
+		t.Errorf("CreatedFiles = %v, want empty", *p.CreatedFiles)
+	}
+}
