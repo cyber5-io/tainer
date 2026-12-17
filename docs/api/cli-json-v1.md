@@ -408,10 +408,10 @@ On every platform a `backup` check reports the settings backup. It is always `ok
 
 ### `config`
 
-The parsed manifest, with the same key names as `tainer.yaml`, under `project` (so the manifest's own `project` section is `project.project`):
+The parsed manifest, with the same key names as `tainer.yaml`, under `project` (so the manifest's own `project` section is `project.project`). `path` is the project folder on this machine, a sibling of `project` rather than a key inside it.
 
 ```json
-{"v":1,"project":{"version":2,"project":{"name":"blog","type":"wordpress","domain":"blog.tainer.me"},"runtime":{"php":"8.3","database":"mariadb"},"pod":{"size":"small"}}}
+{"v":1,"path":"/Users/you/dev/blog","project":{"version":2,"project":{"name":"blog","type":"wordpress","domain":"blog.tainer.me"},"runtime":{"php":"8.3","database":"mariadb"},"pod":{"size":"small"}}}
 ```
 
 The optional `live` section (`{"domain":"shop.example.com"}`) appears only when `tainer.yaml` has one.

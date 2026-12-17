@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -182,7 +183,7 @@ func cmdConfig(args []string) {
 	}
 	m, path := loadManifestFor(project)
 	if mode == tui.ModeJSON {
-		must(withCode("internal-error", emitConfigJSON(m)))
+		must(withCode("internal-error", emitConfigJSON(m, filepath.Dir(path))))
 		return
 	}
 	raw, err := os.ReadFile(path)

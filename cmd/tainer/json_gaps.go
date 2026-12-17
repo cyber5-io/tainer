@@ -158,9 +158,11 @@ func doctorExitCode(rep doctor.Report) int {
 
 // ---- config ----------------------------------------------------------------
 
-// emitConfigJSON writes {"v":1,"project":{<manifest fields>}} using the
-// manifest's own (yaml) field names, so the keys match tainer.yaml.
-func emitConfigJSON(m *manifest.Manifest) error {
+// emitConfigJSON writes {"v":1,"path":"<dir>","project":{<manifest fields>}}.
+// The project's keys use the manifest's own (yaml) field names, so they match
+// tainer.yaml. path sits beside project, never inside it, because the dashboard
+// mirrors every key of project into its cards.
+func emitConfigJSON(m *manifest.Manifest, dir string) error {
 	raw, err := yaml.Marshal(m)
 	if err != nil {
 		return err
@@ -170,8 +172,9 @@ func emitConfigJSON(m *manifest.Manifest) error {
 		return err
 	}
 	jsonDoc(struct {
+		Path    string         `json:"path"`
 		Project map[string]any `json:"project"`
-	}{fields})
+	}{dir, fields})
 	return nil
 }
 

@@ -120,13 +120,15 @@ func TestConfigJSONShape(t *testing.T) {
 		Runtime: manifest.RuntimeConfig{PHP: "8.3", Database: manifest.DatabaseMariaDB},
 		Pod:     &manifest.PodConfig{Size: manifest.PodSizeSmall},
 	}
+	const dir = "/work/blog"
 	raw := captureStdout(t, func() {
-		if err := emitConfigJSON(m); err != nil {
+		if err := emitConfigJSON(m, dir); err != nil {
 			t.Fatal(err)
 		}
 	})
 	var doc struct {
 		V       int            `json:"v"`
+		Path    string         `json:"path"`
 		Project map[string]any `json:"project"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -134,6 +136,12 @@ func TestConfigJSONShape(t *testing.T) {
 	}
 	if doc.V != 1 {
 		t.Errorf("v: %d", doc.V)
+	}
+	if doc.Path != dir {
+		t.Errorf("top-level path: got %q want %q", doc.Path, dir)
+	}
+	if _, nested := doc.Project["path"]; nested {
+		t.Errorf("path must not sit inside project: %v", doc.Project)
 	}
 	p := doc.Project["project"].(map[string]any)
 	if doc.Project["version"] != float64(2) || p["name"] != "blog" || p["type"] != "wordpress" || p["domain"] != "blog.tainer.me" {
@@ -215,7 +223,7 @@ func TestConfigJSONLiveBlock(t *testing.T) {
 	}
 	decode := func() map[string]any {
 		raw := captureStdout(t, func() {
-			if err := emitConfigJSON(m); err != nil {
+			if err := emitConfigJSON(m, "/work/shop"); err != nil {
 				t.Fatal(err)
 			}
 		})
