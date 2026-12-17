@@ -213,3 +213,81 @@ func TestReadsSeeOtherProcessesWrites(t *testing.T) {
 		t.Fatal("this process's write wiped the other process's entries")
 	}
 }
+
+func TestCreatedFilesRoundTrip(t *testing.T) {
+	setupTestRegistry(t)
+	if err := Add("my-client", "/tmp/projects/my-client", "wordpress", "my-client.tainer.me"); err != nil {
+		t.Fatal(err)
+	}
+
+	p, _ := Get("my-client")
+	if p.CreatedFiles != nil {
+		t.Fatalf("CreatedFiles = %v, want nil for a pod with no record", *p.CreatedFiles)
+	}
+
+	want := []string{"app/", "data/", ".env", "app/package.json"}
+	if err := SetCreatedFiles("my-client", want); err != nil {
+		t.Fatalf("SetCreatedFiles() error: %v", err)
+	}
+	p, _ = Get("my-client")
+	if p.CreatedFiles == nil {
+		t.Fatal("CreatedFiles = nil after SetCreatedFiles")
+	}
+	if len(*p.CreatedFiles) != len(want) {
+		t.Fatalf("CreatedFiles = %v, want %v", *p.CreatedFiles, want)
+	}
+	for i := range want {
+		if (*p.CreatedFiles)[i] != want[i] {
+			t.Errorf("CreatedFiles[%d] = %q, want %q", i, (*p.CreatedFiles)[i], want[i])
+		}
+	}
+
+	if err := SetCreatedFiles("my-client", []string{}); err != nil {
+		t.Fatalf("SetCreatedFiles(empty) error: %v", err)
+	}
+	p, _ = Get("my-client")
+	if p.CreatedFiles == nil {
+		t.Fatal("empty record came back nil; it must stay non-nil")
+	}
+	if len(*p.CreatedFiles) != 0 {
+		t.Errorf("CreatedFiles = %v, want empty", *p.CreatedFiles)
+	}
+}
+
+func TestSetCreatedFilesUnknownName(t *testing.T) {
+	setupTestRegistry(t)
+	if err := SetCreatedFiles("nobody", []string{"app/"}); err == nil {
+		t.Fatal("SetCreatedFiles() should error for an unregistered name")
+	}
+}
+
+func TestAddPreservesProvenanceAndMetadata(t *testing.T) {
+	setupTestRegistry(t)
+	if err := Add("my-client", "/tmp/projects/my-client", "wordpress", "my-client.tainer.me"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetCreatedFiles("my-client", []string{"app/", ".env"}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := Get("my-client")
+	if err := Put("my-client", Project{
+		Path: before.Path, Type: before.Type, Domain: before.Domain,
+		Created: before.Created, ImageVersion: "1.2.3", CreatedFiles: before.CreatedFiles,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Add("my-client", "/tmp/projects/my-client", "wordpress", "my-client.tainer.me"); err != nil {
+		t.Fatalf("re-Add() error: %v", err)
+	}
+	p, _ := Get("my-client")
+	if p.Created != before.Created {
+		t.Errorf("Created = %q, want %q preserved", p.Created, before.Created)
+	}
+	if p.ImageVersion != "1.2.3" {
+		t.Errorf("ImageVersion = %q, want %q preserved", p.ImageVersion, "1.2.3")
+	}
+	if p.CreatedFiles == nil || len(*p.CreatedFiles) != 2 || (*p.CreatedFiles)[0] != "app/" {
+		t.Errorf("CreatedFiles = %v, want [app/ .env] preserved", p.CreatedFiles)
+	}
+}

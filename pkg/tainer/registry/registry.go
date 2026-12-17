@@ -20,6 +20,11 @@ type Project struct {
 	// ImageVersion is the sealed control image version last provisioned
 	// (control pod only).
 	ImageVersion string `json:"imageVersion,omitempty"`
+	// CreatedFiles lists what tainer created in the project directory, as
+	// project-relative paths (directories end in "/"). nil means no record
+	// (a pod created before provenance was kept); a non-nil empty slice means
+	// the record exists and nothing was created.
+	CreatedFiles *[]string `json:"createdFiles,omitempty"`
 }
 
 type registryData struct {
@@ -114,12 +119,18 @@ func Add(name, path, projType, domain string) error {
 				return false, fmt.Errorf("project name %q is already registered at %s", name, existing.Path)
 			}
 		}
-		r.Projects[name] = Project{
+		p := Project{
 			Path:    path,
 			Type:    projType,
 			Domain:  domain,
 			Created: time.Now().UTC().Format(time.RFC3339),
 		}
+		if existing, ok := r.Projects[name]; ok && existing.Path == path {
+			p.Created = existing.Created
+			p.ImageVersion = existing.ImageVersion
+			p.CreatedFiles = existing.CreatedFiles
+		}
+		r.Projects[name] = p
 		return true, nil
 	})
 }
@@ -170,6 +181,20 @@ func FindByPath(path string) (name string, found bool) {
 		}
 	})
 	return name, found
+}
+
+// SetCreatedFiles records the files tainer created for name. Pass an empty
+// slice, not nil, for a pod where nothing was created.
+func SetCreatedFiles(name string, files []string) error {
+	return update(func(r *registryData) (bool, error) {
+		p, ok := r.Projects[name]
+		if !ok {
+			return false, fmt.Errorf("project %q is not registered", name)
+		}
+		p.CreatedFiles = &files
+		r.Projects[name] = p
+		return true, nil
+	})
 }
 
 // Put stores p under name as given, replacing any existing entry. Unlike Add
