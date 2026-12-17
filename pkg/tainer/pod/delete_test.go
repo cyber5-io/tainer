@@ -1,0 +1,485 @@
+package pod
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/cyber5-io/tainer/pkg/tainer/config"
+	"github.com/cyber5-io/tainer/pkg/tainer/controldev"
+	"github.com/cyber5-io/tainer/pkg/tainer/registry"
+)
+
+const (
+	delManifestNoDB = "version: 2\nproject:\n  name: %s\n  type: nodejs\n  domain: %s.tainer.me\nruntime:\n  node: \"22\"\n  database: none\n"
+	delManifestDB   = "version: 2\nproject:\n  name: %s\n  type: wordpress\n  domain: %s.tainer.me\nruntime:\n  php: \"8.3\"\n  database: mariadb\n"
+)
+
+// delFixture is one registered pod in a temp project folder with a temp
+// home: every path Delete may touch lives under t.TempDir().
+type delFixture struct {
+	name string
+	dir  string
+}
+
+// newDelFixture isolates HOME and XDG_CONFIG_HOME, writes the project tree
+// (dirs end in "/"), registers the pod with the given provenance record and
+// seeds every home-side artifact: slots entry, backups dir, sshpiper dir,
+// secrets file and a control-dev approval.
+func newDelFixture(t *testing.T, manifestTmpl string, tree []string, created *[]string) delFixture {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	name := "demo"
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(dir, "demo-project")
+	mustMkdir(t, dir)
+	if manifestTmpl != "" {
+		mustWrite(t, filepath.Join(dir, "tainer.yaml"), strings.ReplaceAll(manifestTmpl, "%s", name))
+	}
+	for _, p := range tree {
+		full := filepath.Join(dir, filepath.FromSlash(p))
+		if strings.HasSuffix(p, "/") {
+			mustMkdir(t, full)
+			mustWrite(t, filepath.Join(full, "keep.txt"), "x")
+			continue
+		}
+		mustMkdir(t, filepath.Dir(full))
+		body := "x"
+		if strings.HasSuffix(p, ".yaml") {
+			body = "{}\n"
+		}
+		mustWrite(t, full, body)
+	}
+	if err := registry.Add(name, dir, "nodejs", name+".tainer.me"); err != nil {
+		t.Fatal(err)
+	}
+	if created != nil {
+		if err := registry.SetCreatedFiles(name, *created); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := AllocatePodID(name); err != nil {
+		t.Fatal(err)
+	}
+	mustMkdir(t, config.BackupProjectDir(name))
+	mustWrite(t, filepath.Join(config.BackupProjectDir(name), "tainer.yaml"), "x")
+	mustMkdir(t, filepath.Join(config.SSHPiperDir(), name))
+	mustWrite(t, filepath.Join(config.SSHPiperDir(), name, "sshpiper_upstream"), "x")
+	mustMkdir(t, filepath.Dir(SecretsPath(name)))
+	mustWrite(t, SecretsPath(name), "DB_PASSWORD=x\n")
+	if err := controldev.Allow(dir); err != nil {
+		t.Fatal(err)
+	}
+	return delFixture{name: name, dir: dir}
+}
+
+func mustMkdir(t *testing.T, p string) {
+	t.Helper()
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustWrite(t *testing.T, p, body string) {
+	t.Helper()
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}
+
+func (f delFixture) p(rel string) string { return filepath.Join(f.dir, filepath.FromSlash(rel)) }
+
+func itemFor(items []DeleteItem, path string) (DeleteItem, bool) {
+	for _, it := range items {
+		if it.Path == path {
+			return it, true
+		}
+	}
+	return DeleteItem{}, false
+}
+
+func paths(items []DeleteItem) []string {
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.Path)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func assertForgotten(t *testing.T, name, dir string) {
+	t.Helper()
+	if _, ok := registry.Get(name); ok {
+		t.Error("registry entry survived")
+	}
+	if id, _ := LookupPodID(name); id != 0 {
+		t.Errorf("slot survived: %d", id)
+	}
+	if exists(config.BackupProjectDir(name)) {
+		t.Error("backups dir survived")
+	}
+	if exists(filepath.Join(config.SSHPiperDir(), name)) {
+		t.Error("sshpiper dir survived")
+	}
+	if controldev.Approved(dir) {
+		t.Error("control-dev approval survived")
+	}
+	if !exists(config.BackupsDir()) {
+		t.Error("the backups root must never go")
+	}
+	if !exists(config.SSHPiperDir()) {
+		t.Error("the sshpiper root must never go")
+	}
+	if !exists(dir) {
+		t.Fatal("the project folder itself was removed")
+	}
+}
+
+var scaffolding = []string{"tainer.yaml.v1.bak", ".tainer.local.yaml", ".tainer-authorized_keys", ".tainer.local.staging"}
+
+func fullTree() []string {
+	return append([]string{"app/", "data/", "db/", ".env", ".git/", "notes.txt", "stray/"}, scaffolding...)
+}
+
+func TestForgetLeavesProjectFiles(t *testing.T) {
+	created := []string{"tainer.yaml", "app/", "data/", ".env"}
+	f := newDelFixture(t, delManifestNoDB, fullTree(), &created)
+	mustWrite(t, f.p(".gitignore"), "# tainer per-machine overlay\n.tainer.local.yaml\n")
+
+	rep, err := Delete(context.Background(), nil, f.name, TierForget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertForgotten(t, f.name, f.dir)
+	for _, rel := range append(fullTree(), "tainer.yaml", ".gitignore") {
+		if !exists(f.p(rel)) {
+			t.Errorf("tier 1 touched %s", rel)
+		}
+	}
+	if b, _ := os.ReadFile(f.p(".gitignore")); !strings.Contains(string(b), ".tainer.local.yaml") {
+		t.Error("tier 1 edited .gitignore")
+	}
+	if !exists(SecretsPath(f.name)) {
+		t.Error("tier 1 removed the secrets file")
+	}
+	for _, it := range rep.Removed {
+		if strings.HasPrefix(it.Path, f.dir) {
+			t.Errorf("tier 1 reports removing %s inside the project", it.Path)
+		}
+	}
+	if len(rep.Warnings) == 0 {
+		t.Error("a nil engine must leave a warning that containers weren't removed")
+	}
+}
+
+func TestCleanKeepsDataAndExport(t *testing.T) {
+	created := []string{"tainer.yaml", "app/", "data/", "db/", ".env"}
+	f := newDelFixture(t, delManifestNoDB, append(fullTree(), "app/.env"), &created)
+
+	rep, err := Delete(context.Background(), nil, f.name, TierClean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertForgotten(t, f.name, f.dir)
+	for _, rel := range append([]string{"tainer.yaml", "app", "db", ".env"}, scaffolding...) {
+		if exists(f.p(rel)) {
+			t.Errorf("%s survived --clean", rel)
+		}
+		if _, ok := itemFor(rep.Removed, f.p(rel)); !ok {
+			t.Errorf("%s not reported as removed", rel)
+		}
+	}
+	if exists(SecretsPath(f.name)) {
+		t.Error("secrets survived --clean with no database to export")
+	}
+	for _, rel := range []string{"data/keep.txt", "notes.txt", "stray/keep.txt", ".git/keep.txt"} {
+		if !exists(f.p(rel)) {
+			t.Errorf("%s was removed by --clean", rel)
+		}
+	}
+	if _, ok := itemFor(rep.Kept, f.p("data")); !ok {
+		t.Error("data/ not reported as kept")
+	}
+	if rep.Export != "" {
+		t.Errorf("no database, yet export = %q", rep.Export)
+	}
+}
+
+func TestCleanWithoutDumpKeepsDBAndSecrets(t *testing.T) {
+	created := []string{"tainer.yaml", "app/", "data/", "db/", ".env"}
+	f := newDelFixture(t, delManifestDB, fullTree(), &created)
+
+	rep, err := Delete(context.Background(), nil, f.name, TierClean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists(f.p("db/keep.txt")) {
+		t.Fatal("db/ removed although the export never ran")
+	}
+	if !exists(SecretsPath(f.name)) {
+		t.Fatal("secrets removed although the export never ran")
+	}
+	for _, p := range []string{f.p("db"), SecretsPath(f.name)} {
+		it, ok := itemFor(rep.Kept, p)
+		if !ok {
+			t.Errorf("%s not listed as kept", p)
+			continue
+		}
+		if !strings.Contains(it.Note, "tainer delete --clean again") {
+			t.Errorf("%s note lacks the retry hint: %q", p, it.Note)
+		}
+	}
+	if rep.Export != "" {
+		t.Errorf("export = %q, want none", rep.Export)
+	}
+	if exists(f.p("app")) || exists(f.p("tainer.yaml")) {
+		t.Error("the rest of --clean should still go")
+	}
+}
+
+func TestNukeRespectsProvenance(t *testing.T) {
+	created := []string{"tainer.yaml", "data/", "db/", "app/package.json", "app/server.js"}
+	tree := append(fullTree(), "app/package.json", "app/server.js")
+	f := newDelFixture(t, delManifestNoDB, tree, &created)
+
+	rep, err := Delete(context.Background(), nil, f.name, TierNuke)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertForgotten(t, f.name, f.dir)
+	for _, rel := range []string{"app", ".env", ".git"} {
+		if !exists(f.p(rel)) {
+			t.Errorf("unrecorded %s was removed", rel)
+		}
+		it, ok := itemFor(rep.Kept, f.p(rel))
+		if !ok {
+			t.Errorf("unrecorded %s not listed as kept", rel)
+			continue
+		}
+		if it.Note != "yours before tainer — left alone" {
+			t.Errorf("%s note = %q", rel, it.Note)
+		}
+	}
+	if !exists(f.p("app/keep.txt")) {
+		t.Error("the user's own file inside an adopted app/ was removed")
+	}
+	for _, rel := range []string{"app/package.json", "app/server.js", "data", "db", "tainer.yaml"} {
+		if exists(f.p(rel)) {
+			t.Errorf("recorded %s survived --nuke", rel)
+		}
+	}
+	if !exists(f.p("notes.txt")) || !exists(f.p("stray/keep.txt")) {
+		t.Error("stray files must survive --nuke")
+	}
+	if exists(SecretsPath(f.name)) {
+		t.Error("secrets survived --nuke")
+	}
+}
+
+func TestNukeWhitelistOnPreProvenancePod(t *testing.T) {
+	f := newDelFixture(t, delManifestDB, append(fullTree(), "app/.env"), nil)
+
+	if _, err := Delete(context.Background(), nil, f.name, TierNuke); err != nil {
+		t.Fatal(err)
+	}
+	assertForgotten(t, f.name, f.dir)
+	for _, rel := range append([]string{"tainer.yaml", "app", "data", "db", ".env"}, scaffolding...) {
+		if exists(f.p(rel)) {
+			t.Errorf("%s survived --nuke on a pre-provenance pod", rel)
+		}
+	}
+	for _, rel := range []string{"notes.txt", "stray/keep.txt", ".git/keep.txt"} {
+		if !exists(f.p(rel)) {
+			t.Errorf("%s was removed", rel)
+		}
+	}
+}
+
+func TestGitignoreStrippedNotDeleted(t *testing.T) {
+	cases := []struct {
+		name, before, after string
+		gone                bool
+	}{
+		{
+			name:   "user lines survive",
+			before: "node_modules/\n.env\n# tainer per-machine overlay\n.tainer.local.yaml\n\n# Tainer (local dev)\n.tainer-authorized_keys\n",
+			after:  "node_modules/\n.env\n",
+		},
+		{
+			name:   "user's own tainer-ish line outside the blocks survives",
+			before: "# Tainer (local dev)\n.env\n.tainer-authorized_keys\n.tainer.local.yaml\n# mine\n.tainer.local.yaml\n",
+			after:  "# mine\n.tainer.local.yaml\n",
+		},
+		{
+			name:   "all tainer: file deleted",
+			before: "# tainer per-machine overlay\n.tainer.local.yaml\n\n# Tainer (local dev)\n.env\n.tainer-authorized_keys\n",
+			gone:   true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			created := []string{"tainer.yaml"}
+			f := newDelFixture(t, delManifestNoDB, nil, &created)
+			mustWrite(t, f.p(".gitignore"), tc.before)
+			rep, err := Delete(context.Background(), nil, f.name, TierClean)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(f.p(".gitignore"))
+			if tc.gone {
+				if err == nil {
+					t.Fatalf(".gitignore survived with %q", b)
+				}
+				if _, ok := itemFor(rep.Removed, f.p(".gitignore")); !ok {
+					t.Error(".gitignore not reported as removed")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(b) != tc.after {
+				t.Errorf(".gitignore = %q, want %q", b, tc.after)
+			}
+			if _, ok := itemFor(rep.Removed, f.p(".gitignore")); ok {
+				t.Error("a .gitignore that stays must not be reported as removed")
+			}
+		})
+	}
+}
+
+func TestDeletePlanMatchesDelete(t *testing.T) {
+	type tc struct {
+		name     string
+		manifest string
+		tier     DeleteTier
+		created  *[]string
+	}
+	rec := []string{"tainer.yaml", "data/", "db/", ".env", "app/package.json"}
+	for _, c := range []tc{
+		{"forget", delManifestDB, TierForget, &rec},
+		{"clean no db", delManifestNoDB, TierClean, &rec},
+		{"clean db no engine", delManifestDB, TierClean, &rec},
+		{"nuke recorded", delManifestDB, TierNuke, &rec},
+		{"nuke pre-provenance", delManifestDB, TierNuke, nil},
+		{"folder gone", "", TierNuke, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newDelFixture(t, c.manifest, append(fullTree(), "app/package.json"), c.created)
+			mustWrite(t, f.p(".gitignore"), "# tainer per-machine overlay\n.tainer.local.yaml\n")
+			remove, keep, err := DeletePlan(f.name, c.tier)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := Delete(context.Background(), nil, f.name, c.tier)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := strings.Join(paths(rep.Removed), "\n"), strings.Join(paths(remove), "\n"); got != want && c.name != "clean db no engine" {
+				t.Errorf("removed:\n%s\nplan:\n%s", got, want)
+			}
+			if c.name == "clean db no engine" {
+				// The plan can't know the export will fail; Delete keeps db/
+				// and the secrets the plan expected to remove, and nothing more.
+				want := map[string]bool{}
+				for _, p := range paths(remove) {
+					want[p] = true
+				}
+				delete(want, f.p("db"))
+				delete(want, SecretsPath(f.name))
+				for _, p := range paths(rep.Removed) {
+					if !want[p] {
+						t.Errorf("removed %s, not in the plan", p)
+					}
+					delete(want, p)
+				}
+				for p := range want {
+					t.Errorf("plan said %s goes; Delete didn't remove it", p)
+				}
+				return
+			}
+			if got, want := strings.Join(paths(rep.Kept), "\n"), strings.Join(paths(keep), "\n"); got != want {
+				t.Errorf("kept:\n%s\nplan:\n%s", got, want)
+			}
+			if c.manifest == "" && c.tier != TierForget {
+				for _, it := range rep.Removed {
+					if strings.HasPrefix(it.Path, f.dir) {
+						t.Errorf("folder gone, yet %s removed", it.Path)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestDeleteRefusesUnsafeNames(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, name := range []string{"", ".", "..", "a/b", "../x", `a\b`} {
+		if _, err := Delete(context.Background(), nil, name, TierForget); err == nil {
+			t.Errorf("Delete(%q) succeeded", name)
+		}
+		if _, _, err := DeletePlan(name, TierForget); err == nil {
+			t.Errorf("DeletePlan(%q) succeeded", name)
+		}
+	}
+}
+
+func TestNukeRemovesSymlinksNotTheirTargets(t *testing.T) {
+	f := newDelFixture(t, delManifestNoDB, nil, nil)
+	outside := t.TempDir()
+	mustWrite(t, filepath.Join(outside, "precious.txt"), "x")
+	if err := os.Symlink(outside, f.p("app")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "precious.txt"), f.p(".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Delete(context.Background(), nil, f.name, TierNuke); err != nil {
+		t.Fatal(err)
+	}
+	if exists(f.p("app")) {
+		t.Error("the app/ link survived")
+	}
+	if b, err := os.ReadFile(filepath.Join(outside, "precious.txt")); err != nil || string(b) != "x" {
+		t.Fatalf("a symlink's target was touched: %q, %v", b, err)
+	}
+	if !exists(f.p(".gitignore")) {
+		t.Error("a symlinked .gitignore is not tainer's to edit or remove")
+	}
+}
+
+func TestCleanWithUnreadableManifestKeepsDB(t *testing.T) {
+	f := newDelFixture(t, delManifestDB, []string{"db/"}, nil)
+	mustWrite(t, f.p(".tainer.local.yaml"), "runtime: [not a map\n")
+	_, keep, err := DeletePlan(f.name, TierClean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := itemFor(keep, f.p("db")); !ok {
+		t.Error("the plan must say db/ stays when the manifest can't be read")
+	}
+	rep, err := Delete(context.Background(), nil, f.name, TierClean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !exists(f.p("db/keep.txt")) || !exists(SecretsPath(f.name)) {
+		t.Fatal("db/ or secrets removed without an export")
+	}
+	if _, ok := itemFor(rep.Kept, SecretsPath(f.name)); !ok {
+		t.Error("secrets not listed as kept")
+	}
+}
