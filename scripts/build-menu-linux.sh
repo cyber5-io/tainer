@@ -11,8 +11,8 @@ VERSION="${1:?usage: build-menu-linux.sh <version> [outdir]}"
 OUT="${2:-dist/build/menu-linux}"
 GO_VERSION="${GO_VERSION:-1.25.5}"
 CACHE="$HOME/.cache/tainer-build"
-DEPS="build-essential libx11-xcb-dev libxcursor-dev libxfixes-dev pkgconf libwayland-dev libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libegl1-mesa-dev libgles2-mesa-dev libvulkan-dev"
-PC_MODULES="egl glesv2 vulkan wayland-egl wayland-client wayland-cursor x11 x11-xcb xcursor xfixes xkbcommon xkbcommon-x11"
+DEPS="build-essential pkgconf libgtk-4-dev libadwaita-1-dev libgirepository1.0-dev"
+PC_MODULES="gtk4 libadwaita-1 gobject-introspection-1.0 gdk-pixbuf-2.0 graphene-gobject-1.0 cairo-gobject pango"
 
 case "$(uname -m)" in
   x86_64) NATIVE=amd64 ;;
@@ -20,7 +20,14 @@ case "$(uname -m)" in
   *) echo "build-menu-linux: unsupported host architecture $(uname -m)" >&2; exit 1 ;;
 esac
 
-export PATH="$CACHE/bin:$PATH"
+# The system pkg-config, never the one an earlier, sudo-less build put in
+# $CACHE/bin: that one only knows the libraries unpacked beside it.
+for old in "$CACHE/bin" "$CACHE/pk" "$CACHE/dev"; do
+  if [ -e "$old" ]; then
+    echo "build-menu-linux: note: $CACHE/{bin,pk,dev} are left from an older build and no longer used; remove them with:  rm -rf $CACHE/{bin,pk,dev}" >&2
+    break
+  fi
+done
 if ! command -v gcc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists $PC_MODULES; then
   echo "build-menu-linux: the C toolchain or a dev library is missing (needs gcc, pkg-config and: $PC_MODULES)" >&2
   echo "Install everything with:  sudo apt-get install -y $DEPS" >&2

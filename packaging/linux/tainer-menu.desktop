@@ -5,4 +5,5 @@ Comment=Your pods, one click away
 Exec=/opt/tainer/bin/tainer-menu
 Icon=tainer-menu
 Categories=Development;
+StartupWMClass=io.cyber5.TainerMenu
 X-GNOME-Autostart-enabled=true
