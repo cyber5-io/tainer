@@ -31,7 +31,28 @@ then log out and back in (or run: newgrp cyberstack).
 MSG
 fi
 
-if [ -x /opt/tainer/bin/tainer-menu ]; then
+# The menu shows up now, in the operator's own desktop session, started by
+# their own user manager (never root posing as them). Best effort and
+# silent: with no session to reach (ssh, a server) nothing happens here, and
+# the first tainer command in a desktop session or the next sign-in brings
+# it instead. TAINER_MENU_BIN exists for the tests.
+menu="${TAINER_MENU_BIN:-/opt/tainer/bin/tainer-menu}"
+menu_state=absent
+if [ -x "$menu" ]; then
+    menu_state=later
+    if [ -n "$operator" ] && [ "$operator" != "root" ]; then
+        owner=$(busctl --user --machine="$operator@.host" call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s io.cyber5.TainerMenu 2>/dev/null) || owner=""
+        case "$owner" in
+        "b true") menu_state=running ;;
+        "b false")
+            if systemd-run --machine="$operator@.host" --user --no-block --collect --quiet "$menu" >/dev/null 2>&1; then
+                menu_state=started
+            fi
+            ;;
+        esac
+    fi
+fi
+if [ "$menu_state" = later ]; then
     echo "The tainer menu joins you the first time you run tainer, and at every sign-in after that."
 fi
 
