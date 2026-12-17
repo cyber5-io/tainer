@@ -56,11 +56,25 @@ func TestOrphansFixRemovesOnlyOrphans(t *testing.T) {
 }
 
 func TestOrphansFixFailureStaysWarn(t *testing.T) {
-	d := &run{opts: Options{Fix: true, RegisteredPods: []string{}}}
-	d.orphanResult([]pod.Pod{podOf("b", "tainer-b-web")}, nil, func(string) error { return errors.New("busy") })
+	d := &run{opts: Options{Fix: true, RegisteredPods: []string{"a"}}}
+	d.orphanResult([]pod.Pod{podOf("a", "tainer-a-web"), podOf("b", "tainer-b-web")}, nil, func(string) error { return errors.New("busy") })
 	r := d.report.Results[0]
-	if r.Status != StatusWarn || r.Fixed {
+	if r.Status != StatusWarn || r.Fixed || !strings.Contains(r.Detail, "b") || strings.Contains(r.Detail, "tainer-b-web") {
 		t.Fatalf("result = %+v", r)
+	}
+}
+
+// An empty registry next to live pods means the registry is unreadable or
+// from another home folder, not that every pod is debris: never remove.
+func TestOrphansEmptyRegistryNeverRemoves(t *testing.T) {
+	{
+		d := &run{opts: Options{Fix: true, RegisteredPods: []string{}}}
+		d.orphanResult([]pod.Pod{podOf("a", "tainer-a-web"), podOf("b", "tainer-b-web")}, nil,
+			func(n string) error { t.Fatalf("removed %s", n); return nil })
+		r := d.report.Results[0]
+		if r.Status != StatusWarn || r.Fixed || r.Hint == "" || strings.Contains(strings.ToLower(r.Detail+r.Hint), "engine") {
+			t.Fatalf("result = %+v", r)
+		}
 	}
 }
 

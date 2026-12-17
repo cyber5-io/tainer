@@ -55,12 +55,23 @@ func (d *run) orphanResult(pods []pod.Pod, listErr error, remove func(name strin
 	if listErr != nil {
 		d.add(Result{Name: orphansCheck, Status: StatusWarn,
 			Detail: "couldn't look: " + listErr.Error(),
-			Hint:   "run `tainer doctor` again once the engine is back"})
+			Hint:   "run `tainer doctor` again once tainer's back up"})
 		return
 	}
 	orphans := orphanedPods(pods, d.opts.RegisteredPods)
 	if len(orphans) == 0 {
 		d.add(Result{Name: orphansCheck, Status: StatusOK, Detail: "nothing left behind"})
+		return
+	}
+	// An empty registry beside live pods means the projects file is
+	// unreadable or belongs to another home folder, not that every pod is
+	// debris. Never remove on that evidence. (registry.SelfHeal prunes
+	// registrations, but nothing outside tests calls it, so a pruned
+	// registration can't turn a live pod into an orphan within a run.)
+	if len(d.opts.RegisteredPods) == 0 {
+		d.add(Result{Name: orphansCheck, Status: StatusWarn,
+			Detail: "tainer's project list is empty but pods are running, so nothing was cleared",
+			Hint:   "check the projects file and that you're in your own home folder, then run `tainer doctor` again"})
 		return
 	}
 	names := make([]string, 0, len(orphans))
@@ -79,14 +90,18 @@ func (d *run) orphanResult(pods []pod.Pod, listErr error, remove func(name strin
 	var failed []string
 	for _, p := range orphans {
 		for _, c := range p.Containers {
+			if c.Name == "" {
+				continue
+			}
 			if err := remove(c.Name); err != nil {
-				failed = append(failed, c.Name)
+				failed = append(failed, p.Name)
+				break
 			}
 		}
 	}
 	if len(failed) > 0 {
 		d.add(Result{Name: orphansCheck, Status: StatusWarn,
-			Detail: fmt.Sprintf("couldn't clear %s (left behind by %s)", strings.Join(failed, ", "), list),
+			Detail: fmt.Sprintf("couldn't clear every container left behind by %s", strings.Join(failed, ", ")),
 			Hint:   "run `tainer doctor --fix` again"})
 		return
 	}
