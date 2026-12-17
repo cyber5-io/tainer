@@ -35,6 +35,7 @@ var (
 	current *app        // the running app, once the tray is up
 	menu    *menuWindow // the open window, nil when closed
 	style   *gtk.CSSProvider
+	gate    launchGate
 )
 
 // refreshPending folds a burst of state changes into one redraw.
@@ -45,7 +46,14 @@ func init() {
 	runApp = runGTK
 	openPopup = func(a *app) { glib.IdleAdd(func() { togglePopup(a) }) }
 	presentPopup = func(a *app) { glib.IdleAdd(func() { showPopup(a) }) }
-	appReady = func(a *app) { glib.IdleAdd(func() { current = a }) }
+	appReady = func(a *app) {
+		glib.IdleAdd(func() {
+			current = a
+			if gate.markReady() {
+				showPopup(a)
+			}
+		})
+	}
 	onStateChanged = scheduleRefresh
 }
 
@@ -54,7 +62,6 @@ func init() {
 // never gets as far as the tray.
 func runGTK(onReady, onExit func()) {
 	gtkApp = adw.NewApplication(appID, gio.ApplicationFlagsNone)
-	launched := false
 	gtkApp.ConnectStartup(func() {
 		// The menu lives in the tray: no open window is no reason to quit.
 		gtkApp.Hold()
@@ -66,13 +73,7 @@ func runGTK(onReady, onExit func()) {
 		})
 	})
 	gtkApp.ConnectActivate(func() {
-		// The first activate is this launch's own; later ones are second
-		// launches asking for the window.
-		if !launched {
-			launched = true
-			return
-		}
-		if current != nil {
+		if gate.activate() {
 			showPopup(current)
 		}
 	})
