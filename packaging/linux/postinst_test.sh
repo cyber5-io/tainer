@@ -9,6 +9,8 @@
 #   BUS=false|true|fail  what busctl says to NameHasOwner (default true: running)
 #   LAUNCH=ok|fail       how systemd-run ends (default ok)
 #   MENU=yes|no          whether the menu binary exists (default no)
+#   USERMOD=ok|fail      how usermod ends (default ok; fail = a directory user
+#                        usermod can't edit, exit 6)
 #
 #   bash packaging/linux/postinst_test.sh
 #
@@ -48,6 +50,9 @@ run() {
 		printf '#!/bin/sh\necho "%s $*" >>"%s"\n' "$tool" "$LOG" >"$ROOT/bin/$tool"
 		chmod +x "$ROOT/bin/$tool"
 	done
+	if [ "${USERMOD:-ok}" = fail ]; then
+		printf '#!/bin/sh\necho "usermod $*" >>"%s"\necho "usermod: user '"'"'%s'"'"' does not exist in /etc/passwd" >&2\nexit 6\n' "$LOG" "${2:-}" >"$ROOT/bin/usermod"
+	fi
 	case "${BUS:-true}" in
 	fail) printf '#!/bin/sh\necho "busctl $*" >>"%s"\necho "Failed to connect to bus" >&2\nexit 1\n' "$LOG" >"$ROOT/bin/busctl" ;;
 	*) printf '#!/bin/sh\necho "busctl $*" >>"%s"\necho "b %s"\n' "$LOG" "${BUS:-true}" >"$ROOT/bin/busctl" ;;
@@ -141,6 +146,24 @@ echo "  the launch itself fails"
 MENU=yes BUS=false LAUNCH=fail run "lenineto cyberstack" lenineto
 check "the install still exits clean" [ "$STATUS" -eq 0 ]
 check "keeps the failure to itself" bash -c '! grep -q "boom" "$0"' "$OUT"
+check "says when the menu will show up" said "first time you run tainer"
+
+echo "  usermod can't add a directory user (sssd, AD, LDAP)"
+USERMOD=fail run "lenineto adm" lenineto
+check "the install still exits clean" [ "$STATUS" -eq 0 ]
+check "tried usermod" logged "usermod -aG cyberstack lenineto"
+check "keeps usermod's error to itself" bash -c '! grep -q "does not exist" "$0"' "$OUT"
+check "shows the manual command" said 'usermod -aG cyberstack $USER'
+check "does not claim they joined" bash -c '! grep -qF "you'"'"'re in the cyberstack group" "$0"' "$OUT"
+MENU=yes BUS=false USERMOD=fail run "lenineto adm" lenineto
+check "starts no menu that couldn't reach tainer" bash -c '! grep -q systemd-run "$0"' "$LOG"
+
+echo "  joined the group in this install: the menu waits for the sign-in"
+MENU=yes BUS=false run "lenineto adm" lenineto
+check "exits clean" [ "$STATUS" -eq 0 ]
+check "joins them to cyberstack" logged "usermod -aG cyberstack lenineto"
+check "asks no bus" bash -c '! grep -q busctl "$0"' "$LOG"
+check "starts nothing" bash -c '! grep -q systemd-run "$0"' "$LOG"
 check "says when the menu will show up" said "first time you run tainer"
 
 echo "  no menu installed (an arch without one)"
