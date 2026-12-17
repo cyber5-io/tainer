@@ -1,0 +1,21 @@
+{
+  "pod": "blog",
+  "tier": "clean",
+  "deleted": true,
+  "export": "/p/blog/data/blog.sql",
+  "removed": [
+    {
+      "path": "/p/blog/app"
+    }
+  ],
+  "kept": [
+    {
+      "path": "/p/blog/data",
+      "note": "kept, with your database export inside"
+    }
+  ],
+  "warnings": [
+    "Couldn't remove /p/blog/x: busy"
+  ],
+  "elapsedMs": 2000
+}

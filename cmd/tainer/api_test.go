@@ -20,6 +20,7 @@ const apiGolden = `{"v":1,"commands":[` +
 	`{"name":"stop","json":true,"stream":false},` +
 	`{"name":"restart","json":true,"stream":false},` +
 	`{"name":"destroy","json":true,"stream":false},` +
+	`{"name":"delete","json":true,"stream":false},` +
 	`{"name":"db","json":true,"stream":false},` +
 	`{"name":"update","json":true,"stream":false},` +
 	`{"name":"network","json":true,"stream":false},` +

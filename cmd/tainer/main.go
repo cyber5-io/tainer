@@ -10,6 +10,7 @@
 //	tainer start [project]                   bring a pod up
 //	tainer stop [project]                    stop a pod
 //	tainer destroy [project]                  stop and clear a pod (start brings it back)
+//	tainer delete [project] [--clean|--nuke]  remove a pod for good
 //	tainer exec <project> [<role>] -- <cmd>  run a command in a container
 //	tainer list (ls)                         list all pods
 //	tainer db export|import <project> ...    dump / restore database
@@ -99,6 +100,9 @@ func main() {
 	case "destroy":
 		cmdDestroy(os.Args[2:])
 		pushBackup()
+	case "delete":
+		cmdDelete(os.Args[2:])
+		pushBackup()
 	case "exec":
 		cmdExec(os.Args[2:])
 	case "logs":
@@ -160,6 +164,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  stop [project]                         wind a project down")
 	fmt.Fprintln(os.Stderr, "  restart [project]                      stop + start in one go")
 	fmt.Fprintln(os.Stderr, "  destroy [project]                      clear a pod (start brings it back)")
+	fmt.Fprintln(os.Stderr, "  delete [project] [--clean|--nuke]      remove a pod for good (files stay unless you say so)")
 	fmt.Fprintln(os.Stderr, "  exec <project> [<role>] -- <cmd...>    run a command inside the pod")
 	fmt.Fprintln(os.Stderr, "  wp|composer|artisan|php <args...>      run the tool in the current project")
 	fmt.Fprintln(os.Stderr, "  npm|yarn|pnpm|node <args...>           run the tool in the current project")
@@ -1059,7 +1064,7 @@ func doctorHasPodResults(rep doctor.Report) bool {
 // Output flags: --plain (auto when piped), --json, --no-color.
 //
 // Re-initing on a directory that previously held a tainer project (after
-// `tainer destroy --clean`) works: app/, data/, db/ are adopted in
+// `tainer delete --clean`) works: app/, data/, db/ are adopted in
 // place and reported as such instead of re-created, so the user can re-
 // init without losing their data.
 func cmdInit(args []string) {

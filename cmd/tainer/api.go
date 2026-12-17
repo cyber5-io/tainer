@@ -25,6 +25,7 @@ var apiCommands = []apiCommand{
 	{"stop", true, false},
 	{"restart", true, false},
 	{"destroy", true, false},
+	{"delete", true, false},
 	{"db", true, false},
 	{"update", true, false},
 	{"network", true, false},

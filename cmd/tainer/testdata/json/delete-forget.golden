@@ -1,0 +1,17 @@
+{
+  "pod": "blog",
+  "tier": "forget",
+  "deleted": true,
+  "removed": [
+    {
+      "path": "/p/blog/.tainer.local.yaml"
+    }
+  ],
+  "kept": [
+    {
+      "path": "/p/blog",
+      "note": "left alone"
+    }
+  ],
+  "elapsedMs": 1500
+}

@@ -12,6 +12,7 @@ Examples are copied from the tests' own golden strings, so the page and the code
 | --- | --- |
 | `tainer api --json` output | `TestAPIListsAllJSONCommands` (`cmd/tainer/api_test.go`) |
 | Error envelope | `TestJSONErrorEnvelopeAndExit` (`cmd/tainer/jsonenv_test.go`) |
+| `delete` documents and refusals | `TestJSONSnapshotDelete` against `delete-*.golden` (`cmd/tainer/jsonsnap_test.go`), `TestDeleteJSONRequiresYes`, `TestDeletePinnedRefused` (`cmd/tainer/delete_test.go`) |
 | `destroy --clean` refusal | `TestAPIDocMatchesGolden` (`cmd/tainer/api_test.go`), `TestDestroyMovedFlagsPointAtDelete` (`cmd/tainer/destroy_test.go`) |
 | `update --check` document | `TestJSONSnapshotUpdateCheck` against `update-check.golden` (`cmd/tainer/jsonsnap_test.go`), and `TestUpdateCheckRejectsCombinedModes` (`cmd/tainer/updatecheck_test.go`) |
 | `update-failed` envelope | `TestFailedUpdateAndNetworkEmitEnvelope` (`cmd/tainer/jsonenv_test.go`) |
@@ -42,7 +43,7 @@ Add `--json` to a command to get this output. The gateway (section 8) always add
 `tainer api --json` lists every command that accepts `--json`. `stream` is true for commands that emit NDJSON instead of one document.
 
 ```json
-{"v":1,"commands":[{"name":"status","json":true,"stream":false},{"name":"list","json":true,"stream":false},{"name":"init","json":true,"stream":false},{"name":"start","json":true,"stream":false},{"name":"stop","json":true,"stream":false},{"name":"restart","json":true,"stream":false},{"name":"destroy","json":true,"stream":false},{"name":"db","json":true,"stream":false},{"name":"update","json":true,"stream":false},{"name":"network","json":true,"stream":false},{"name":"doctor","json":true,"stream":false},{"name":"logs","json":true,"stream":true},{"name":"exec","json":true,"stream":true},{"name":"config","json":true,"stream":false},{"name":"api","json":true,"stream":false},{"name":"watch","json":true,"stream":true},{"name":"login","json":true,"stream":false},{"name":"signup","json":true,"stream":false},{"name":"password-reset","json":true,"stream":false},{"name":"logout","json":true,"stream":false},{"name":"whoami","json":true,"stream":false},{"name":"backup","json":true,"stream":false}]}
+{"v":1,"commands":[{"name":"status","json":true,"stream":false},{"name":"list","json":true,"stream":false},{"name":"init","json":true,"stream":false},{"name":"start","json":true,"stream":false},{"name":"stop","json":true,"stream":false},{"name":"restart","json":true,"stream":false},{"name":"destroy","json":true,"stream":false},{"name":"delete","json":true,"stream":false},{"name":"db","json":true,"stream":false},{"name":"update","json":true,"stream":false},{"name":"network","json":true,"stream":false},{"name":"doctor","json":true,"stream":false},{"name":"logs","json":true,"stream":true},{"name":"exec","json":true,"stream":true},{"name":"config","json":true,"stream":false},{"name":"api","json":true,"stream":false},{"name":"watch","json":true,"stream":true},{"name":"login","json":true,"stream":false},{"name":"signup","json":true,"stream":false},{"name":"password-reset","json":true,"stream":false},{"name":"logout","json":true,"stream":false},{"name":"whoami","json":true,"stream":false},{"name":"backup","json":true,"stream":false}]}
 ```
 
 Without `--json`, `tainer api` and `tainer watch` print a plain-text usage error on stderr and exit 1. They have no human mode.
@@ -95,6 +96,10 @@ Example of an error with a document-shaped command:
 | `start-failed` | Start failed. |
 | `stop-failed` | Stop failed. |
 | `destroy-failed` | Destroy failed. |
+| `delete-failed` | Delete failed part-way for a reason with no more specific slug. |
+| `export-failed` | `delete --clean`: the database couldn't be exported, so nothing was changed. Start the pod and retry, or use plain `delete` or `--nuke`. |
+| `unsafe-folder` | `delete --clean` or `--nuke`: the pod's folder is your home or a config directory, so tainer won't remove files from it. Plain `delete` still works. |
+| `flag-conflict` | `delete` was given both `--clean` and `--nuke`. |
 | `use-delete` | `destroy` was given `--clean`, `--nuke` or `--keep-images`; removing files is `tainer delete`. |
 | `update-failed` | Update failed (single-target update). |
 | `pod-busy` | A pod part couldn't be replaced or removed because its files were still in use (start, restart, update, destroy). Retrying later or restarting the pod usually clears it. |
@@ -104,7 +109,7 @@ Example of an error with a document-shaped command:
 | `db-import-failed` | Database import failed. |
 | `missing-input-file` | An input file argument is required but absent. |
 | `input-unreadable` | The input file could not be read. |
-| `confirmation-required` | A destructive action needs `--yes` under `--json`. |
+| `confirmation-required` | A destructive action needs `--yes` under `--json` (or when not at a terminal). `delete` is the one that asks. |
 | `exec-tty-unsupported` | `exec --json` was asked for a TTY or interactive stdin. |
 | `exec-failed` | The command could not be started in the container. |
 | `role-not-found` | The project has no container with that role. |
@@ -119,7 +124,7 @@ Example of an error with a document-shaped command:
 | `password-too-long` | `signup`: the password is longer than 128 characters. |
 | `invalid-email` | `signup`, `password-reset`: the accounts service rejected the address as malformed. |
 | `id-unreachable` | The tainer accounts service could not be reached, or answered with a server error. |
-| `pod-pinned` | The pod is pinned and cannot be stopped or destroyed. |
+| `pod-pinned` | The pod is pinned and cannot be stopped, destroyed or deleted. |
 | `watch-ended` | The event stream ended (see section 4). |
 | `internal-error` | A bug or an unrepresentable result. |
 | `command-failed` | Catch-all for failures that carry no more specific slug. Treat unknown slugs the same way. |
@@ -214,7 +219,7 @@ Each row may also carry `"controlDev": true`: the project is a dashboard checkou
 
 All-projects form: `daemon` plus `pods` (each with `name`, `podId`, `state`, and when running `domain` and `ports`). It lists every registered project, as `list` does: a project with no engine presence has `state` `stopped` and no `podId` (the key is absent). A project whose state could not be queried carries `queryError`. Note the `ports` entries use capitalised keys (`Role`, `Container`, `Protocol`, `HostPort`); this is frozen for v1.
 
-The reserved pinned project `control` (the control dashboard) never appears in `list` or in the all-projects `status` document. `status control`, `logs`, `exec` and `config` still accept it by name, while `stop control` and `destroy control` fail with the `pod-pinned` error.
+The reserved pinned project `control` (the control dashboard) never appears in `list` or in the all-projects `status` document. `status control`, `logs`, `exec` and `config` still accept it by name, while `stop control`, `destroy control` and `delete control` fail with the `pod-pinned` error.
 
 ### `start`
 
@@ -249,6 +254,18 @@ The reserved pinned project `control` (the control dashboard) never appears in `
 ```
 
 `init` accepts `--size <size>` (also `--size=<size>`), one of `nano`, `small`, `medium`, `large`, `xlarge`, `xxl`, written to `pod.size` in the scaffolded `tainer.yaml`; the default is `small`. An unknown size fails with `invalid-arguments`, and the message lists the valid sizes.
+
+### `delete`
+
+```json
+{"v": 1, "pod": "blog", "tier": "clean", "deleted": true, "export": "/p/blog/data/blog.sql", "removed": [{"path": "/p/blog/app"}], "kept": [{"path": "/p/blog/data", "note": "kept, with your database export inside"}], "elapsedMs": 2000}
+```
+
+`delete [pod] [--clean|--nuke] --yes` removes a pod for good. The depth is `tier`: `forget` (bare: containers, address and registration go, every file stays), `clean` (`--clean`: also the app and tainer's scaffolding; `data/` stays with a SQL export of the database, reported in `export`) or `nuke` (`--nuke`: everything tainer put in the folder, `data/` included). `--clean` and `--nuke` together fail with `flag-conflict`.
+
+`removed` and `kept` list absolute paths, each with an optional human `note`; `warnings` (omitted when empty) holds problems that didn't stop the delete, such as one file that wouldn't go. The pod must be registered: an unknown name is `project-not-found`. With no name, the working directory must be exactly a pod's folder; a subdirectory of a pod does not resolve.
+
+Delete asks first. Under `--json`, or whenever input isn't a terminal, it refuses with `confirmation-required` unless `--yes` (or `-y`) is given. The control gateway always passes `--yes`, because the dashboard confirms with the user itself. `control` is refused with `pod-pinned`. A `--clean` that can't export the database changes nothing and fails with `export-failed`; a `--clean` or `--nuke` on your home or a config directory fails with `unsafe-folder`; anything else is `delete-failed`.
 
 ### `db export` and `db import`
 
@@ -479,7 +496,7 @@ For tools running in a pod (the control webapp), CyberStack exposes the CLI over
 | `POST /v1/cli/{cmd}` | Body `{"args":["..."]}`. Runs `tainer {cmd} --json <args>` (argv exec, no shell) and relays stdout. `logs`, `exec` and `watch` stream as `application/x-ndjson`; the rest return `application/json`. |
 | `GET /v1/watch` | The event stream (section 3), same lines as `tainer watch --json`. |
 
-`{cmd}` must be one of: `status`, `list`, `init`, `start`, `stop`, `restart`, `destroy`, `db`, `update`, `network`, `doctor`, `logs`, `exec`, `config`, `api`, `watch`, `login`, `signup`, `password-reset`, `logout`, `whoami`. The request body may also carry an optional `"stdin"` string, which the gateway writes to the CLI's standard input; it is permitted only for `login` and `signup` (which read their credentials there) and refused for every other command. Anything else (`ssh`, `menu`, ...) is refused. The gateway adds `--json` itself and drops any `--json` or `--json=...` in your args that comes before a bare `--`.
+`{cmd}` must be one of: `status`, `list`, `init`, `start`, `stop`, `restart`, `destroy`, `delete`, `db`, `update`, `network`, `doctor`, `logs`, `exec`, `config`, `api`, `watch`, `login`, `signup`, `password-reset`, `logout`, `whoami`. The request body may also carry an optional `"stdin"` string, which the gateway writes to the CLI's standard input; it is permitted only for `login` and `signup` (which read their credentials there) and refused for every other command. Anything else (`ssh`, `menu`, ...) is refused. The gateway adds `--json` itself and drops any `--json` or `--json=...` in your args that comes before a bare `--`.
 
 ### Authentication
 
