@@ -124,7 +124,11 @@ func newMenuWindow(a *app) *menuWindow {
 	content.Append(m.footer())
 
 	view := adw.NewToolbarView()
-	view.AddTopBar(adw.NewHeaderBar())
+	// Close only, as the Mac's popover: this window comes and goes from the
+	// tray, so there is nothing to minimise or maximise.
+	header := adw.NewHeaderBar()
+	header.SetDecorationLayout(":close")
+	view.AddTopBar(header)
 	view.SetContent(content)
 	view.SetSizeRequest(windowWidth, -1)
 	m.win.SetContent(view)
