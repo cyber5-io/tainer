@@ -167,12 +167,14 @@ func cmdDelete(args []string) {
 
 func askDeleteConfirmation(name string, reg registry.Project, tier pod.DeleteTier, remove, keep []pod.DeleteItem, mode tui.OutputMode) bool {
 	liveDomain := ""
-	if tier == pod.TierNuke {
-		if m, err := manifest.LoadFromDir(reg.Path); err == nil && m.Live != nil {
+	hasDB := true // an unreadable manifest is treated as having a database, as the engine does
+	if m, err := manifest.LoadFromDir(reg.Path); err == nil {
+		hasDB = m.HasDatabase()
+		if tier == pod.TierNuke && m.Live != nil {
 			liveDomain = m.Live.Domain
 		}
 	}
-	fmt.Println(deletePromptText(name, reg.Path, tier, remove, keep, liveDomain))
+	fmt.Println(deletePromptText(name, reg.Path, tier, remove, keep, liveDomain, hasDB))
 	if tier == pod.TierNuke {
 		return confirmTypedName(name, mode)
 	}
@@ -183,15 +185,24 @@ func askDeleteConfirmation(name string, reg registry.Project, tier pod.DeleteTie
 // what goes and stays. The lists come from a plan made before anything runs,
 // so they describe the intent, not a promise: a clean that can't export the
 // database refuses later and changes nothing.
-func deletePromptText(name, dir string, tier pod.DeleteTier, remove, keep []pod.DeleteItem, liveDomain string) string {
+func deletePromptText(name, dir string, tier pod.DeleteTier, remove, keep []pod.DeleteItem, liveDomain string, hasDB bool) string {
 	var b strings.Builder
 	switch tier {
 	case pod.TierForget:
 		fmt.Fprintf(&b, "This deletes %s from tainer: its containers, its address and its settings. Your files in %s stay put.\n", name, dir)
 	case pod.TierClean:
-		fmt.Fprintf(&b, "This deletes %s and clears its app and tainer's scaffolding out of %s. Your database is exported into data/ first, and data/ stays.\n", name, dir)
+		fmt.Fprintf(&b, "This deletes %s and clears its app and tainer's scaffolding out of %s.", name, dir)
+		if hasDB {
+			b.WriteString(" Your database is exported into data/ first, and data/ stays.\n")
+		} else {
+			b.WriteString(" data/ stays.\n")
+		}
 	default:
-		fmt.Fprintf(&b, "This wipes %s and everything tainer put in %s, your database included. There's no undo.\n", name, dir)
+		fmt.Fprintf(&b, "This wipes %s and everything tainer put in %s", name, dir)
+		if hasDB {
+			b.WriteString(", your database included")
+		}
+		b.WriteString(". There's no undo.\n")
 		if liveDomain != "" {
 			fmt.Fprintf(&b, "Your live site at %s isn't touched; only this local copy goes.\n", liveDomain)
 		}
@@ -264,11 +275,16 @@ func deleteSummaryText(name, dir string, tier pod.DeleteTier, rep *pod.DeleteRep
 	return b.String()
 }
 
+// openDeleteEngine probes for a running engine without starting one.
+var openDeleteEngine = func(ctx context.Context) (*engine.Client, error) {
+	return runtime.Engine(ctx, runtime.Options{AutoStart: false})
+}
+
 // withDeleteEngine runs fn with the engine when it is up and with nil when it
 // isn't: deleting a pod whose daemon isn't running has no containers to stop,
 // and Delete carries on with a warning.
 func withDeleteEngine(ctx context.Context, fn func(eng *engine.Client) error) error {
-	eng, err := runtime.Engine(ctx, runtime.Options{AutoStart: false})
+	eng, err := openDeleteEngine(ctx)
 	if err != nil {
 		return fn(nil)
 	}
@@ -286,6 +302,17 @@ func doDelete(ctx context.Context, name string, tier pod.DeleteTier) (*pod.Delet
 	return rep, err
 }
 
+// deleteFailureText words a failed delete honestly. A refusal happened before
+// anything changed and carries its own explanation; anything else may have
+// gone part-way, so it never claims nothing was deleted.
+func deleteFailureText(err error) (headline, detail string) {
+	var refused *pod.DeleteRefusedError
+	if errors.As(err, &refused) {
+		return "Delete stopped", refused.Msg
+	}
+	return "Delete didn't finish", err.Error()
+}
+
 func runDeleteStyled(ctx context.Context, name, dir string, tier pod.DeleteTier) {
 	started := time.Now()
 	tui.Bookend(name, "delete")
@@ -297,7 +324,8 @@ func runDeleteStyled(ctx context.Context, name, dir string, tier pod.DeleteTier)
 	})
 	if err != nil {
 		fmt.Println()
-		tui.BookendCloseError(time.Since(started), "Nothing was deleted", deleteError(err).Error())
+		head, detail := deleteFailureText(err)
+		tui.BookendCloseError(time.Since(started), head, detail)
 		os.Exit(1)
 	}
 	fmt.Print(deleteSummaryText(name, dir, tier, rep))

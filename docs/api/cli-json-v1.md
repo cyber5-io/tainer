@@ -265,7 +265,7 @@ The reserved pinned project `control` (the control dashboard) never appears in `
 
 `removed` and `kept` list absolute paths, each with an optional human `note`; `warnings` (omitted when empty) holds problems that didn't stop the delete, such as one file that wouldn't go. The pod must be registered: an unknown name is `project-not-found`. With no name, the working directory must be exactly a pod's folder; a subdirectory of a pod does not resolve.
 
-Delete asks first. Under `--json`, or whenever input isn't a terminal, it refuses with `confirmation-required` unless `--yes` (or `-y`) is given. The control gateway always passes `--yes`, because the dashboard confirms with the user itself. `control` is refused with `pod-pinned`. A `--clean` that can't export the database changes nothing and fails with `export-failed`; a `--clean` or `--nuke` on your home or a config directory fails with `unsafe-folder`; anything else is `delete-failed`.
+Delete asks first. Under `--json`, or whenever input isn't a terminal, it refuses with `confirmation-required` unless `--yes` (or `-y`) is given. The dashboard confirms with the user itself and always sends `--yes`; the gateway only adds `--json`, so a call without `--yes` refuses with `confirmation-required`, which is the safety net. `control` is refused with `pod-pinned`. A `--clean` that can't export the database changes nothing and fails with `export-failed`; a `--clean` or `--nuke` on your home or a config directory fails with `unsafe-folder`; anything else is `delete-failed`.
 
 ### `db export` and `db import`
 

@@ -4,7 +4,10 @@
   "deleted": true,
   "removed": [
     {
-      "path": "/p/blog/.tainer.local.yaml"
+      "path": "/home/u/.config/tainer/sshpiper/blog"
+    },
+    {
+      "path": "/home/u/.config/tainer/backups/blog"
     }
   ],
   "kept": [
