@@ -51,20 +51,19 @@ type DeleteReport struct {
 
 const (
 	noteAdopted = "yours before tainer — left alone"
-	noteRetry   = "kept because the database couldn't be exported — start the pod and run tainer delete --clean again to export it"
 	noteExport  = "kept, with your database export inside"
 	noteGitTidy = "tainer's lines taken out — yours stay"
 	noteGitKeep = "your git history — left alone"
 	noteStarter = "tainer's starter file"
-	noteDBPlan  = "goes once your database is exported to data/ — stays if the export can't run"
+	noteDBPlan  = "goes once your database is safely exported to data/"
 
 	exportTimeout = 10 * time.Minute
 )
 
 // scaffoldingFiles are the project files tainer writes for itself. They go
-// at tiers 2 and 3 whoever created them.
+// at tiers 2 and 3 whoever created them. tainer.yaml is not listed: it goes
+// last of all, so a delete cut short still finds the project on a re-run.
 var scaffoldingFiles = []string{
-	manifest.FileName,
 	manifest.FileName + ".v1.bak",
 	manifest.LocalOverlayName,
 	".tainer-authorized_keys",
@@ -78,9 +77,12 @@ type deleteTarget struct {
 	// dir is the registered project folder; "" when the pod is not
 	// registered or its manifest is gone, which means nothing in any folder
 	// may be touched.
-	dir    string
-	record *[]string
-	m      *manifest.Manifest
+	dir string
+	// registered is the project path as the registry has it, even when the
+	// folder is gone.
+	registered string
+	record     *[]string
+	m          *manifest.Manifest
 }
 
 // safePodName refuses names that would turn a per-pod path (backups,
@@ -101,6 +103,7 @@ func loadDeleteTarget(name string) (*deleteTarget, error) {
 	if !ok {
 		return t, nil
 	}
+	t.registered = p.Path
 	t.record = p.CreatedFiles
 	dir := p.Path
 	if dir == "" || !filepath.IsAbs(dir) {
@@ -120,6 +123,84 @@ func loadDeleteTarget(name string) (*deleteTarget, error) {
 		t.m = m
 	}
 	return t, nil
+}
+
+// Codes carried by DeleteRefusedError.
+const (
+	DeleteCodeExportFailed = "export-failed"
+	DeleteCodeUnsafeFolder = "unsafe-folder"
+)
+
+// DeleteRefusedError is a delete that stopped before changing anything.
+type DeleteRefusedError struct {
+	Code string
+	Msg  string
+	Err  error
+}
+
+func (e *DeleteRefusedError) Error() string { return e.Msg }
+func (e *DeleteRefusedError) Unwrap() error { return e.Err }
+
+func exportFailed(name string, err error) error {
+	return &DeleteRefusedError{
+		Code: DeleteCodeExportFailed,
+		Msg: fmt.Sprintf("Nothing was deleted: %s's database couldn't be exported (%v). "+
+			"Start the pod and run tainer delete --clean again to save it to data/ first. "+
+			"Or run tainer delete to keep every file, or tainer delete --nuke to remove everything without an export.", name, err),
+		Err: err,
+	}
+}
+
+// preflight refuses tiers 2 and 3 for a pod registered at a folder whose
+// whitelisted names are too dangerous to touch: the home folder itself, or
+// a folder that is or holds tainer's own state.
+func (t *deleteTarget) preflight(tier DeleteTier) error {
+	if tier == TierForget || t.registered == "" {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return &DeleteRefusedError{Code: DeleteCodeUnsafeFolder, Err: err,
+			Msg: "Nothing was deleted: tainer couldn't find your home folder to check this pod's folder is safe to clean. Run tainer delete to forget the pod and leave its files alone."}
+	}
+	dir := canonicalPath(t.registered)
+	unsafe := dir == canonicalPath(home)
+	for _, guarded := range []string{config.BaseDir(), filepath.Join(home, ".cyberstack")} {
+		if isWithin(canonicalPath(guarded), dir) {
+			unsafe = true
+		}
+	}
+	if !unsafe {
+		return nil
+	}
+	return &DeleteRefusedError{Code: DeleteCodeUnsafeFolder,
+		Msg: fmt.Sprintf("Nothing was deleted: %s lives in %s, which is your home folder or holds tainer's own files, so tainer won't clean it. "+
+			"Run tainer delete to forget the pod and leave its files alone.", t.name, t.registered)}
+}
+
+// canonicalPath is p made absolute, cleaned and with symlinks resolved as
+// far as the path exists.
+func canonicalPath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
+	}
+	rest := ""
+	for cur := abs; ; cur = filepath.Dir(cur) {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest)
+		}
+		if filepath.Dir(cur) == cur {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+	}
+}
+
+// isWithin reports whether p is dir or sits inside it.
+func isWithin(p, dir string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 // needsExport reports whether tier 2 must dump a database before removing
@@ -191,10 +272,10 @@ func present(p string) bool {
 	return err == nil
 }
 
-// computeDeleteSet builds the whitelist. exportOK says whether the
-// database export (when one is needed) succeeded, or for a plan, could
-// run. planning only changes notes, never membership.
-func computeDeleteSet(t *deleteTarget, tier DeleteTier, exportOK, planning bool) deleteSet {
+// computeDeleteSet builds the whitelist. A tier-2 pod with a database
+// only gets here once its export has succeeded (or, for a plan, before it
+// runs); planning only changes notes, never membership.
+func computeDeleteSet(t *deleteTarget, tier DeleteTier, planning bool) deleteSet {
 	var s deleteSet
 	rm := func(p string, dir bool, note string) {
 		if present(p) {
@@ -222,16 +303,12 @@ func computeDeleteSet(t *deleteTarget, tier DeleteTier, exportOK, planning bool)
 			}
 		}
 
-		dbSafe := !t.needsExport(tier) || exportOK
 		if t.owned("db/") {
-			switch {
-			case !dbSafe:
-				keep(in("db"), noteRetry)
-			case planning && t.needsExport(tier):
-				rm(in("db"), true, noteDBPlan)
-			default:
-				rm(in("db"), true, "")
+			note := ""
+			if planning && t.needsExport(tier) {
+				note = noteDBPlan
 			}
+			rm(in("db"), true, note)
 		} else {
 			keep(in("db"), noteAdopted)
 		}
@@ -257,7 +334,7 @@ func computeDeleteSet(t *deleteTarget, tier DeleteTier, exportOK, planning bool)
 			}
 		} else {
 			note := ""
-			if t.needsExport(tier) && exportOK {
+			if t.needsExport(tier) {
 				note = noteExport
 			}
 			keep(in("data"), note)
@@ -272,11 +349,8 @@ func computeDeleteSet(t *deleteTarget, tier DeleteTier, exportOK, planning bool)
 			s.gitignore = g
 		}
 
-		if dbSafe {
-			rm(SecretsPath(t.name), false, "")
-		} else {
-			keep(SecretsPath(t.name), noteRetry)
-		}
+		rm(in(manifest.FileName), false, "")
+		rm(SecretsPath(t.name), false, "")
 	}
 
 	rm(filepath.Join(config.SSHPiperDir(), t.name), true, "")
@@ -360,8 +434,13 @@ func DeletePlan(podName string, tier DeleteTier) (remove []DeleteItem, keep []De
 	if err != nil {
 		return nil, nil, err
 	}
-	// Without a readable manifest the export can't run, so say so up front.
-	s := computeDeleteSet(t, tier, t.m != nil, true)
+	if err := t.preflight(tier); err != nil {
+		return nil, nil, err
+	}
+	if t.needsExport(tier) && t.m == nil {
+		return nil, nil, exportFailed(t.name, fmt.Errorf("%s couldn't be read", manifest.FileName))
+	}
+	s := computeDeleteSet(t, tier, true)
 	remove = make([]DeleteItem, 0, len(s.remove))
 	for _, r := range s.remove {
 		remove = append(remove, r.item)
@@ -370,32 +449,36 @@ func DeletePlan(podName string, tier DeleteTier) (remove []DeleteItem, keep []De
 	return remove, keep, nil
 }
 
-// Delete removes podName at tier. eng may be nil: the engine steps
-// (database export, containers, router) are then skipped with a warning.
-// Every removal is by exact whitelisted path; a failure to remove one item
-// becomes a warning and the rest proceeds.
+// Delete removes podName at tier. eng may be nil: containers and the
+// router are then skipped with a warning. A tier-2 pod with a database is
+// exported first, and if that fails nothing at all changes (an
+// *DeleteRefusedError with code "export-failed"). Every removal is by exact
+// whitelisted path; a failure to remove one item becomes a warning and the
+// rest proceeds. The registry entry and pod-id slot go last, so a delete
+// cut short can be run again by name.
 func Delete(ctx context.Context, eng *engine.Client, podName string, tier DeleteTier) (*DeleteReport, error) {
 	t, err := loadDeleteTarget(podName)
 	if err != nil {
 		return nil, err
 	}
+	if err := t.preflight(tier); err != nil {
+		return nil, err
+	}
 	rep := &DeleteReport{Removed: []DeleteItem{}, Kept: []DeleteItem{}}
 	warn := func(format string, a ...any) { rep.Warnings = append(rep.Warnings, fmt.Sprintf(format, a...)) }
 
-	exportOK := false
+	// Export-or-nothing: below this point things get deleted.
 	if t.needsExport(tier) {
 		out, err := exportForDelete(ctx, eng, t)
 		if err != nil {
-			warn("Couldn't export the database, so db/ and its credentials stay: %v", err)
-		} else {
-			exportOK = true
-			rep.Export = out
+			return nil, exportFailed(t.name, err)
 		}
+		rep.Export = out
 	}
 
 	removeContainers(ctx, eng, podName, warn)
 
-	s := computeDeleteSet(t, tier, exportOK, false)
+	s := computeDeleteSet(t, tier, false)
 	for _, r := range s.remove {
 		if !safeRemovalPath(t, r.item.Path) {
 			warn("Skipped %s: it isn't a path tainer deletes", r.item.Path)

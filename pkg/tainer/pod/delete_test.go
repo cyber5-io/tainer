@@ -2,6 +2,7 @@ package pod
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -218,36 +219,73 @@ func TestCleanKeepsDataAndExport(t *testing.T) {
 	}
 }
 
-func TestCleanWithoutDumpKeepsDBAndSecrets(t *testing.T) {
+// snapshot lists every path under root (relative), so a test can assert
+// that nothing at all changed.
+func snapshot(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	_ = filepath.Walk(root, func(p string, _ os.FileInfo, err error) error {
+		if err == nil {
+			rel, _ := filepath.Rel(root, p)
+			out = append(out, rel)
+		}
+		return nil
+	})
+	sort.Strings(out)
+	return out
+}
+
+// assertUntouched checks a refused delete changed nothing: project files,
+// registry, slot, and every home-side artifact are all still there.
+func assertUntouched(t *testing.T, f delFixture, before []string) {
+	t.Helper()
+	if got := snapshot(t, f.dir); strings.Join(got, "\n") != strings.Join(before, "\n") {
+		t.Errorf("project folder changed:\n%v\nwas:\n%v", got, before)
+	}
+	if _, ok := registry.Get(f.name); !ok {
+		t.Error("registry entry removed")
+	}
+	if id, _ := LookupPodID(f.name); id == 0 {
+		t.Error("slot freed")
+	}
+	for _, p := range []string{SecretsPath(f.name), config.BackupProjectDir(f.name), filepath.Join(config.SSHPiperDir(), f.name)} {
+		if !exists(p) {
+			t.Errorf("%s removed", p)
+		}
+	}
+	if !controldev.Approved(f.dir) {
+		t.Error("control-dev approval dropped")
+	}
+}
+
+func assertRefused(t *testing.T, err error, code string) {
+	t.Helper()
+	var refused *DeleteRefusedError
+	if !errors.As(err, &refused) {
+		t.Fatalf("err = %v, want a DeleteRefusedError", err)
+	}
+	if refused.Code != code {
+		t.Errorf("code = %q, want %q", refused.Code, code)
+	}
+}
+
+func TestCleanWithoutDumpChangesNothing(t *testing.T) {
 	created := []string{"tainer.yaml", "app/", "data/", "db/", ".env"}
 	f := newDelFixture(t, delManifestDB, fullTree(), &created)
+	mustWrite(t, f.p(".gitignore"), "# tainer per-machine overlay\n.tainer.local.yaml\n")
+	before := snapshot(t, f.dir)
 
 	rep, err := Delete(context.Background(), nil, f.name, TierClean)
-	if err != nil {
-		t.Fatal(err)
+	if rep != nil {
+		t.Errorf("a refused delete returned a report: %+v", rep)
 	}
-	if !exists(f.p("db/keep.txt")) {
-		t.Fatal("db/ removed although the export never ran")
-	}
-	if !exists(SecretsPath(f.name)) {
-		t.Fatal("secrets removed although the export never ran")
-	}
-	for _, p := range []string{f.p("db"), SecretsPath(f.name)} {
-		it, ok := itemFor(rep.Kept, p)
-		if !ok {
-			t.Errorf("%s not listed as kept", p)
-			continue
-		}
-		if !strings.Contains(it.Note, "tainer delete --clean again") {
-			t.Errorf("%s note lacks the retry hint: %q", p, it.Note)
+	assertRefused(t, err, DeleteCodeExportFailed)
+	for _, want := range []string{"start the pod and run tainer delete --clean again", "tainer delete --nuke"} {
+		if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(want)) {
+			t.Errorf("message lacks %q: %s", want, err)
 		}
 	}
-	if rep.Export != "" {
-		t.Errorf("export = %q, want none", rep.Export)
-	}
-	if exists(f.p("app")) || exists(f.p("tainer.yaml")) {
-		t.Error("the rest of --clean should still go")
-	}
+	assertUntouched(t, f, before)
 }
 
 func TestNukeRespectsProvenance(t *testing.T) {
@@ -372,7 +410,6 @@ func TestDeletePlanMatchesDelete(t *testing.T) {
 	for _, c := range []tc{
 		{"forget", delManifestDB, TierForget, &rec},
 		{"clean no db", delManifestNoDB, TierClean, &rec},
-		{"clean db no engine", delManifestDB, TierClean, &rec},
 		{"nuke recorded", delManifestDB, TierNuke, &rec},
 		{"nuke pre-provenance", delManifestDB, TierNuke, nil},
 		{"folder gone", "", TierNuke, nil},
@@ -388,28 +425,8 @@ func TestDeletePlanMatchesDelete(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, want := strings.Join(paths(rep.Removed), "\n"), strings.Join(paths(remove), "\n"); got != want && c.name != "clean db no engine" {
+			if got, want := strings.Join(paths(rep.Removed), "\n"), strings.Join(paths(remove), "\n"); got != want {
 				t.Errorf("removed:\n%s\nplan:\n%s", got, want)
-			}
-			if c.name == "clean db no engine" {
-				// The plan can't know the export will fail; Delete keeps db/
-				// and the secrets the plan expected to remove, and nothing more.
-				want := map[string]bool{}
-				for _, p := range paths(remove) {
-					want[p] = true
-				}
-				delete(want, f.p("db"))
-				delete(want, SecretsPath(f.name))
-				for _, p := range paths(rep.Removed) {
-					if !want[p] {
-						t.Errorf("removed %s, not in the plan", p)
-					}
-					delete(want, p)
-				}
-				for p := range want {
-					t.Errorf("plan said %s goes; Delete didn't remove it", p)
-				}
-				return
 			}
 			if got, want := strings.Join(paths(rep.Kept), "\n"), strings.Join(paths(keep), "\n"); got != want {
 				t.Errorf("kept:\n%s\nplan:\n%s", got, want)
@@ -462,24 +479,65 @@ func TestNukeRemovesSymlinksNotTheirTargets(t *testing.T) {
 	}
 }
 
-func TestCleanWithUnreadableManifestKeepsDB(t *testing.T) {
+func TestCleanWithUnreadableManifestChangesNothing(t *testing.T) {
 	f := newDelFixture(t, delManifestDB, []string{"db/"}, nil)
 	mustWrite(t, f.p(".tainer.local.yaml"), "runtime: [not a map\n")
-	_, keep, err := DeletePlan(f.name, TierClean)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := itemFor(keep, f.p("db")); !ok {
-		t.Error("the plan must say db/ stays when the manifest can't be read")
-	}
-	rep, err := Delete(context.Background(), nil, f.name, TierClean)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !exists(f.p("db/keep.txt")) || !exists(SecretsPath(f.name)) {
-		t.Fatal("db/ or secrets removed without an export")
-	}
-	if _, ok := itemFor(rep.Kept, SecretsPath(f.name)); !ok {
-		t.Error("secrets not listed as kept")
+	before := snapshot(t, f.dir)
+	_, _, err := DeletePlan(f.name, TierClean)
+	assertRefused(t, err, DeleteCodeExportFailed)
+	_, err = Delete(context.Background(), nil, f.name, TierClean)
+	assertRefused(t, err, DeleteCodeExportFailed)
+	assertUntouched(t, f, before)
+}
+
+func TestCleanAndNukeRefuseDangerousFolders(t *testing.T) {
+	for _, where := range []string{"home", "config", "cyberstack", "holds config"} {
+		t.Run(where, func(t *testing.T) {
+			f := newDelFixture(t, delManifestNoDB, nil, nil)
+			home, _ := os.UserHomeDir()
+			var dir string
+			switch where {
+			case "home":
+				dir = home
+			case "config":
+				dir = config.BaseDir()
+			case "cyberstack":
+				dir = filepath.Join(home, ".cyberstack")
+			case "holds config":
+				dir = filepath.Dir(config.BaseDir())
+			}
+			mustMkdir(t, dir)
+			mustWrite(t, filepath.Join(dir, "tainer.yaml"), strings.ReplaceAll(delManifestNoDB, "%s", f.name))
+			mustWrite(t, filepath.Join(dir, ".env"), "x")
+			p, _ := registry.Get(f.name)
+			p.Path = dir
+			if err := registry.Put(f.name, p); err != nil {
+				t.Fatal(err)
+			}
+			for _, tier := range []DeleteTier{TierClean, TierNuke} {
+				if _, _, err := DeletePlan(f.name, tier); err == nil {
+					t.Errorf("tier %d plan allowed", tier)
+				} else {
+					assertRefused(t, err, DeleteCodeUnsafeFolder)
+				}
+				_, err := Delete(context.Background(), nil, f.name, tier)
+				assertRefused(t, err, DeleteCodeUnsafeFolder)
+				if !exists(filepath.Join(dir, ".env")) || !exists(filepath.Join(dir, "tainer.yaml")) {
+					t.Fatalf("tier %d touched %s", tier, dir)
+				}
+				if _, ok := registry.Get(f.name); !ok {
+					t.Fatalf("tier %d removed the registry entry", tier)
+				}
+			}
+			if _, err := Delete(context.Background(), nil, f.name, TierForget); err != nil {
+				t.Fatalf("forget refused: %v", err)
+			}
+			if _, ok := registry.Get(f.name); ok {
+				t.Error("forget left the registry entry")
+			}
+			if !exists(filepath.Join(dir, ".env")) || !exists(filepath.Join(dir, "tainer.yaml")) {
+				t.Error("forget touched the folder")
+			}
+		})
 	}
 }
