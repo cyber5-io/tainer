@@ -367,6 +367,6 @@ var markupEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 func notificationArgs(body string) []any {
 	return []any{
 		"tainer", uint32(0), "tainer-menu", "tainer", markupEscaper.Replace(body),
-		[]string{}, map[string]dbus.Variant{"desktop-entry": dbus.MakeVariant("tainer-menu")}, int32(-1),
+		[]string{}, map[string]dbus.Variant{"desktop-entry": dbus.MakeVariant(applicationID)}, int32(-1),
 	}
 }

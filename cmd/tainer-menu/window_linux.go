@@ -28,7 +28,7 @@ import (
 // presents the window, and exits.
 
 // appID is the application id; a debug build may run beside the real one.
-var appID = "io.cyber5.TainerMenu"
+var appID = applicationID
 
 // All of these are touched on the GTK main loop only; other goroutines
 // reach them through glib.IdleAdd.

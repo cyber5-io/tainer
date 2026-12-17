@@ -338,7 +338,7 @@ func TestNotificationArgs(t *testing.T) {
 		t.Errorf("body not escaped: %q", args[4])
 	}
 	hints, _ := args[6].(map[string]dbus.Variant)
-	if v, ok := hints["desktop-entry"]; !ok || v.Value() != "tainer-menu" {
+	if v, ok := hints["desktop-entry"]; !ok || v.Value() != applicationID {
 		t.Errorf("desktop-entry hint: %v", hints)
 	}
 }

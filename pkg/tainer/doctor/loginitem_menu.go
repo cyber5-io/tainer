@@ -15,7 +15,7 @@ import (
 // The menu app's Linux footprint, as the tainer package installs it.
 const (
 	linuxMenuBinary    = "/opt/tainer/bin/tainer-menu"
-	linuxMenuAutostart = "/etc/xdg/autostart/tainer-menu.desktop"
+	linuxMenuAutostart = "/etc/xdg/autostart/io.cyber5.TainerMenu.desktop"
 )
 
 // The GNOME extensions that host tray icons: Ubuntu ships its own build,
