@@ -4,7 +4,12 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+
+	"charm.land/lipgloss/v2"
+
+	"github.com/cyber5-io/tainer/pkg/tainer/tui"
 )
 
 // confirm prints question + " [y/N] " and reports whether the answer was
@@ -20,4 +25,25 @@ func confirm(in io.Reader, out io.Writer, question string) bool {
 	line, _ := br.ReadString('\n')
 	a := strings.ToLower(strings.TrimSpace(line))
 	return a == "y" || a == "yes"
+}
+
+// confirmTypedName prompts the user to type the project name to confirm an
+// irreversible wipe. Renders with the brand prompt mark when the output mode
+// permits color, otherwise falls back to plain text so non-TTY paths (CI,
+// scripts) still get a coherent prompt. Returns true iff the user typed the
+// name verbatim. delete's nuke tier uses it.
+//
+// The message names the full blast radius (project + every file in the
+// project dir, including the database) so the user isn't surprised by what
+// disappears after they hit enter.
+func confirmTypedName(name string, outMode tui.OutputMode) bool {
+	if outMode == tui.ModeStyled {
+		bold := lipgloss.NewStyle().Bold(true)
+		fmt.Print(tui.PromptMark() + "Type " + bold.Render(name) + " to permanently wipe this project and all its files, including the database: ")
+	} else {
+		fmt.Printf("Type %q to permanently wipe this project and all its files, including the database: ", name)
+	}
+	reader := bufio.NewReader(os.Stdin)
+	line, _ := reader.ReadString('\n')
+	return strings.TrimSpace(line) == name
 }

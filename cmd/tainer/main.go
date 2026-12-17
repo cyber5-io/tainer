@@ -9,7 +9,7 @@
 //	tainer init                              scaffold wizard (Task 24 placeholder)
 //	tainer start [project]                   bring a pod up
 //	tainer stop [project]                    stop a pod
-//	tainer destroy [project] [--clean|--nuke] tear down a pod
+//	tainer destroy [project]                  stop and clear a pod (start brings it back)
 //	tainer exec <project> [<role>] -- <cmd>  run a command in a container
 //	tainer list (ls)                         list all pods
 //	tainer db export|import <project> ...    dump / restore database
@@ -18,7 +18,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -160,7 +159,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  start [project]                        bring a project up")
 	fmt.Fprintln(os.Stderr, "  stop [project]                         wind a project down")
 	fmt.Fprintln(os.Stderr, "  restart [project]                      stop + start in one go")
-	fmt.Fprintln(os.Stderr, "  destroy [project] [--clean|--nuke]     tear a project down")
+	fmt.Fprintln(os.Stderr, "  destroy [project]                      clear a pod (start brings it back)")
 	fmt.Fprintln(os.Stderr, "  exec <project> [<role>] -- <cmd...>    run a command inside the pod")
 	fmt.Fprintln(os.Stderr, "  wp|composer|artisan|php <args...>      run the tool in the current project")
 	fmt.Fprintln(os.Stderr, "  npm|yarn|pnpm|node <args...>           run the tool in the current project")
@@ -1751,19 +1750,17 @@ func emitStopJSON(projectName string, elapsed time.Duration) {
 	jsonDoc(out)
 }
 
-// cmdDestroy tears down a pod. Flags: --clean, --nuke.
-// cmdDestroy tears down a pod with escalating blast radius:
+// cmdDestroy clears a pod's containers and nothing else: the pod stays
+// registered, its files and data stay put, and `tainer start` brings it back.
 //
-//	tainer destroy [project]                stop+remove containers (default; reversible via `tainer start`)
-//	tainer destroy [project] --clean        + remove tainer-managed files from project dir (data/ KEPT)
-//	tainer destroy [project] --nuke         + remove data/ (irreversible; confirmation required)
+//	tainer destroy [project]
+//
+// Removing a pod for good is `tainer delete`; the old --clean, --nuke and
+// --keep-images flags are refused with a pointer there.
 //
 // Flags:
 //
-//	--yes / -y       skip confirmations (only --nuke prompts otherwise)
-//	--keep-images    don't prune project images that no other pod uses
-//	                 (default behavior is to prune; flag is currently a
-//	                 no-op — image pruning is queued for a follow-up)
+//	--yes / -y       accepted and ignored (destroy no longer prompts)
 //	--plain          force plain-text output (default when piped)
 //	--json           emit a machine-readable result
 //	--no-color       drop colors but keep the structured layout
@@ -1771,132 +1768,61 @@ func emitStopJSON(projectName string, elapsed time.Duration) {
 // Positional [project] resolves per the locateManifest contract: if
 // omitted, walk up from cwd; if given, registry lookup (no cwd hint).
 func cmdDestroy(args []string) {
-	// Pull our output flags first so they can sit anywhere on the
-	// command line; everything else flows to the destroy-specific
-	// flag.FlagSet.
 	pinnedOverride, args := stripPinnedOverride(args)
 	flags, rest := tui.ParseOutputFlags(args)
 	mode := resolveMode(flags, false)
 
 	fs := flag.NewFlagSet("destroy", flag.ExitOnError)
-	doClean := fs.Bool("clean", false, "also remove tainer-managed files in project dir (data/ kept)")
-	doNuke := fs.Bool("nuke", false, "also remove data/ (irreversible; confirmation required)")
-	skipConfirm := fs.Bool("yes", false, "skip confirmations (also: -y)")
-	fs.BoolVar(skipConfirm, "y", false, "skip confirmations (alias for --yes)")
-	keepImages := fs.Bool("keep-images", false, "do not prune project images (default: prune unused). NOTE: currently a no-op — image pruning is queued for a follow-up.")
+	doClean := fs.Bool("clean", false, "moved to `tainer delete --clean`")
+	doNuke := fs.Bool("nuke", false, "moved to `tainer delete --nuke`")
+	fs.Bool("yes", false, "accepted and ignored (also: -y)")
+	fs.Bool("y", false, "alias for --yes")
+	keepImages := fs.Bool("keep-images", false, "moved: plain destroy never touched images")
 	_ = fs.Parse(rest)
 
-	destroyMode := pod.DestroyDefault
-	if *doClean {
-		destroyMode = pod.DestroyClean
-	}
-	if *doNuke {
-		destroyMode = pod.DestroyNuke
-	}
-
-	projectName, projectDir, err := destroyTarget(fs.Args())
+	projectName, _, err := destroyTarget(fs.Args())
 	must(err)
 	must(guardPinned(projectName, pinnedOverride))
-
-	// Only --nuke prompts (data loss is irreversible). --clean is
-	// recoverable from version control + a re-init; default just
-	// removes containers and is reversible via `tainer start`.
-	requireNukeConfirmation(projectName, mode, destroyMode, *skipConfirm)
-	if destroyMode == pod.DestroyNuke && !*skipConfirm {
-		if !confirmNukeStyled(projectName, mode) {
-			runDestroyCancelled(projectName, mode)
-			return
-		}
-	}
+	must(destroyMovedFlagError(projectName, *doClean, *doNuke, *keepImages))
 
 	ctx, cancel := ctxWithTimeout(2 * time.Minute)
 	defer cancel()
 
 	switch mode {
 	case tui.ModeJSON:
-		runDestroyJSON(ctx, projectName, projectDir, destroyMode, *keepImages)
+		runDestroyJSON(ctx, projectName)
 	case tui.ModePlain:
-		runDestroyPlain(ctx, projectName, projectDir, destroyMode, *keepImages)
+		runDestroyPlain(ctx, projectName)
 	default:
-		runDestroyStyled(ctx, projectName, projectDir, destroyMode, *keepImages)
+		runDestroyStyled(ctx, projectName)
 	}
 }
 
-// requireNukeConfirmation refuses an unconfirmed --nuke under --json: machine
-// mode never prompts, so the caller must pass --yes explicitly.
-func requireNukeConfirmation(projectName string, mode tui.OutputMode, destroyMode pod.DestroyMode, skipConfirm bool) {
-	if mode == tui.ModeJSON && destroyMode == pod.DestroyNuke && !skipConfirm {
-		exitFn(jsonFail("confirmation-required", "destroy --nuke requires --yes in --json mode"))
+// destroyMovedFlagError refuses the flags that moved to `tainer delete`, with
+// one friendly line pointing at the new spelling.
+func destroyMovedFlagError(name string, clean, nuke, keepImages bool) error {
+	switch {
+	case clean:
+		return withCode("use-delete", fmt.Errorf("destroy keeps your files now. To remove them too, run `tainer delete %s --clean`.", name))
+	case nuke:
+		return withCode("use-delete", fmt.Errorf("destroy no longer wipes anything. To remove everything, run `tainer delete %s --nuke`.", name))
+	case keepImages:
+		return withCode("use-delete", fmt.Errorf("--keep-images isn't needed: destroy never touched images. Just run plain `tainer destroy %s`.", name))
 	}
+	return nil
 }
 
-// destroyModeLabel returns a short human label for the bookend.
-func destroyModeLabel(m pod.DestroyMode) string {
-	switch m {
-	case pod.DestroyClean:
-		return "destroy --clean"
-	case pod.DestroyNuke:
-		return "destroy --nuke"
-	default:
-		return "destroy"
-	}
-}
-
-// confirmNukeStyled prompts the user to type the project name to
-// confirm an irreversible nuke. Renders with the brand prompt mark
-// when the output mode permits color, otherwise falls back to plain
-// text so non-TTY paths (CI, scripts) still get a coherent prompt.
-// Returns true iff the user typed the name verbatim.
-//
-// The message names the full blast radius (project + every file in
-// the project dir, including the database) so the user isn't surprised
-// by what disappears after they hit enter.
-func confirmNukeStyled(projectName string, outMode tui.OutputMode) bool {
-	if outMode == tui.ModeStyled {
-		bold := lipgloss.NewStyle().Bold(true)
-		fmt.Print(tui.PromptMark() + "Type " + bold.Render(projectName) + " to permanently wipe this project and all its files, including the database: ")
-	} else {
-		fmt.Printf("Type %q to permanently wipe this project and all its files, including the database: ", projectName)
-	}
-	reader := bufio.NewReader(os.Stdin)
-	line, _ := reader.ReadString('\n')
-	return strings.TrimSpace(line) == projectName
-}
-
-// runDestroyCancelled prints a styled "cancelled" notice for the
-// case where the user declined the --nuke confirmation. Format is
-// kept symmetric with the success-bookend layout so the output reads
-// the same shape regardless of outcome.
-func runDestroyCancelled(projectName string, outMode tui.OutputMode) {
-	switch outMode {
-	case tui.ModeJSON:
-		out := struct {
-			Pod       string `json:"pod"`
-			Destroyed bool   `json:"destroyed"`
-			Cancelled bool   `json:"cancelled"`
-		}{Pod: projectName, Destroyed: false, Cancelled: true}
-		jsonDoc(out)
-	case tui.ModePlain:
-		fmt.Println("cancelled")
-	default:
-		tui.Bookend(projectName, "destroy --nuke")
-		fmt.Println("  " + tui.MarkInfo() + "cancelled")
-		fmt.Println()
-		tui.BookendClose(0, "Cancelled")
-	}
-}
-
-func runDestroyStyled(ctx context.Context, projectName, projectDir string, destroyMode pod.DestroyMode, keepImages bool) {
+func runDestroyStyled(ctx context.Context, projectName string) {
 	started := time.Now()
-	tui.Bookend(projectName, destroyModeLabel(destroyMode))
+	tui.Bookend(projectName, "destroy")
 
-	err := tui.RunSpinner("destroying pod", func() error {
+	err := tui.RunSpinner("clearing pod", func() error {
 		eng, err := runtime.Engine(ctx, runtime.Options{AutoStart: true})
 		if err != nil {
 			return engineErr(err)
 		}
 		defer eng.Close()
-		return pod.Destroy(ctx, eng, projectName, projectDir, destroyMode, alreadyConfirmedPrompt(projectName))
+		return pod.Destroy(ctx, eng, projectName)
 	})
 	if err != nil {
 		fmt.Println()
@@ -1904,68 +1830,39 @@ func runDestroyStyled(ctx context.Context, projectName, projectDir string, destr
 		os.Exit(1)
 	}
 
-	if !keepImages {
-		// TODO: image pruning. When implemented, log freed bytes on this line.
-	}
-
-	tui.BookendClose(time.Since(started), "Destroyed")
+	tui.BookendClose(time.Since(started), "Stopped and cleared. `tainer start "+projectName+"` brings it back")
 }
 
-func runDestroyPlain(ctx context.Context, projectName, projectDir string, destroyMode pod.DestroyMode, keepImages bool) {
+func runDestroyPlain(ctx context.Context, projectName string) {
 	started := time.Now()
-	fmt.Printf("destroying %s (%s)...\n", projectName, destroyModeLabel(destroyMode))
+	fmt.Printf("clearing %s...\n", projectName)
 	eng, err := runtime.Engine(ctx, runtime.Options{AutoStart: true})
 	must(engineErr(err))
 	defer eng.Close()
-	must(withCode("destroy-failed", pod.Destroy(ctx, eng, projectName, projectDir, destroyMode, alreadyConfirmedPrompt(projectName))))
-	fmt.Printf("destroyed %s   (%.1fs)\n", projectName, time.Since(started).Seconds())
-	_ = keepImages // queued for follow-up; flag-plumbing only
+	must(withCode("destroy-failed", pod.Destroy(ctx, eng, projectName)))
+	fmt.Printf("stopped and cleared %s (`tainer start %s` brings it back)   (%.1fs)\n", projectName, projectName, time.Since(started).Seconds())
 }
 
-func runDestroyJSON(ctx context.Context, projectName, projectDir string, destroyMode pod.DestroyMode, keepImages bool) {
+func runDestroyJSON(ctx context.Context, projectName string) {
 	started := time.Now()
 	eng, err := runtime.Engine(ctx, runtime.Options{AutoStart: true})
 	must(engineErr(err))
 	defer eng.Close()
-	must(withCode("destroy-failed", pod.Destroy(ctx, eng, projectName, projectDir, destroyMode, alreadyConfirmedPrompt(projectName))))
-	emitDestroyJSON(projectName, destroyMode, keepImages, time.Since(started))
+	must(withCode("destroy-failed", pod.Destroy(ctx, eng, projectName)))
+	emitDestroyJSON(projectName, time.Since(started))
 }
 
-func emitDestroyJSON(projectName string, destroyMode pod.DestroyMode, keepImages bool, elapsed time.Duration) {
+func emitDestroyJSON(projectName string, elapsed time.Duration) {
 	out := struct {
-		Pod        string `json:"pod"`
-		Mode       string `json:"mode"` // "default" | "clean" | "nuke"
-		Destroyed  bool   `json:"destroyed"`
-		KeepImages bool   `json:"keepImages"`
-		ElapsedMs  int64  `json:"elapsedMs"`
+		Pod       string `json:"pod"`
+		Destroyed bool   `json:"destroyed"`
+		ElapsedMs int64  `json:"elapsedMs"`
 	}{
-		Pod:        projectName,
-		Mode:       destroyModeJSONLabel(destroyMode),
-		Destroyed:  true,
-		KeepImages: keepImages,
-		ElapsedMs:  elapsed.Milliseconds(),
+		Pod:       projectName,
+		Destroyed: true,
+		ElapsedMs: elapsed.Milliseconds(),
 	}
 	jsonDoc(out)
-}
-
-func destroyModeJSONLabel(m pod.DestroyMode) string {
-	switch m {
-	case pod.DestroyClean:
-		return "clean"
-	case pod.DestroyNuke:
-		return "nuke"
-	default:
-		return "default"
-	}
-}
-
-// alreadyConfirmedPrompt returns a prompt func that immediately replies
-// with the pod name, satisfying pod.Destroy's internal confirmNuke
-// without re-prompting. The CLI does the actual user-facing
-// confirmation up front (via confirmNukeStyled) — pod.Destroy's
-// confirm is a backstop for callers that don't.
-func alreadyConfirmedPrompt(podName string) func() string {
-	return func() string { return podName }
 }
 
 // cmdExec runs a command inside a pod container.

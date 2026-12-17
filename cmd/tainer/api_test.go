@@ -65,7 +65,7 @@ func TestAPIDocMatchesGolden(t *testing.T) {
 	}
 	for _, line := range []string{
 		"`status` exits 1 only when `daemon.reachable` is false",
-		`{"v":1,"error":{"code":"confirmation-required","message":"destroy --nuke requires --yes in --json mode"}}`,
+		"{\"v\":1,\"error\":{\"code\":\"use-delete\",\"message\":\"destroy keeps your files now. To remove them too, run `tainer delete blog --clean`.\"}}",
 		`{"v":1,"error":{"code":"update-failed","message":"pull failed"}}`,
 	} {
 		if !strings.Contains(doc, line) {

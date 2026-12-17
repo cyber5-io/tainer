@@ -15,7 +15,6 @@ import (
 	"github.com/cyber5-io/tainer/pkg/tainer/manifest"
 	"github.com/cyber5-io/tainer/pkg/tainer/networkcmd"
 	"github.com/cyber5-io/tainer/pkg/tainer/pod"
-	"github.com/cyber5-io/tainer/pkg/tainer/tui"
 )
 
 // The goldens in testdata/json were captured from the --json output as it was
@@ -172,8 +171,7 @@ func TestJSONSnapshotStart(t *testing.T) {
 
 func TestJSONSnapshotStopDestroy(t *testing.T) {
 	assertSnapshot(t, "stop", func() { emitStopJSON("blog", 2310*time.Millisecond) })
-	assertSnapshot(t, "destroy", func() { emitDestroyJSON("blog", pod.DestroyClean, true, 1500*time.Millisecond) })
-	assertSnapshot(t, "destroy-cancelled", func() { runDestroyCancelled("blog", tui.ModeJSON) })
+	assertSnapshot(t, "destroy", func() { emitDestroyJSON("blog", 1500*time.Millisecond) })
 }
 
 func TestJSONSnapshotDB(t *testing.T) {

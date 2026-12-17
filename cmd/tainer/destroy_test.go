@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cyber5-io/tainer/pkg/tainer/registry"
@@ -45,4 +46,30 @@ func TestDestroyTarget(t *testing.T) {
 			t.Fatal("err = nil, want project-not-found")
 		}
 	})
+}
+
+func TestDestroyMovedFlagsPointAtDelete(t *testing.T) {
+	cases := map[string]struct {
+		clean, nuke, keep bool
+		want              string
+	}{
+		"clean":       {clean: true, want: "tainer delete blog --clean"},
+		"nuke":        {nuke: true, want: "tainer delete blog --nuke"},
+		"keep-images": {keep: true, want: "plain `tainer destroy blog`"},
+	}
+	for name, c := range cases {
+		err := destroyMovedFlagError("blog", c.clean, c.nuke, c.keep)
+		if err == nil {
+			t.Fatalf("%s: err = nil, want use-delete", name)
+		}
+		if got := errCode(err); got != "use-delete" {
+			t.Errorf("%s: code = %q, want use-delete", name, got)
+		}
+		if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: message %q lacks %q", name, err.Error(), c.want)
+		}
+	}
+	if err := destroyMovedFlagError("blog", false, false, false); err != nil {
+		t.Errorf("no flags: err = %v, want nil", err)
+	}
 }

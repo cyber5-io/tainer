@@ -12,7 +12,7 @@ Examples are copied from the tests' own golden strings, so the page and the code
 | --- | --- |
 | `tainer api --json` output | `TestAPIListsAllJSONCommands` (`cmd/tainer/api_test.go`) |
 | Error envelope | `TestJSONErrorEnvelopeAndExit` (`cmd/tainer/jsonenv_test.go`) |
-| `destroy --nuke` refusal | `TestNukeGuardInJSONMode` (`cmd/tainer/jsonenv_test.go`) |
+| `destroy --clean` refusal | `TestAPIDocMatchesGolden` (`cmd/tainer/api_test.go`), `TestDestroyMovedFlagsPointAtDelete` (`cmd/tainer/destroy_test.go`) |
 | `update --check` document | `TestJSONSnapshotUpdateCheck` against `update-check.golden` (`cmd/tainer/jsonsnap_test.go`), and `TestUpdateCheckRejectsCombinedModes` (`cmd/tainer/updatecheck_test.go`) |
 | `update-failed` envelope | `TestFailedUpdateAndNetworkEmitEnvelope` (`cmd/tainer/jsonenv_test.go`) |
 | Single-shot documents (status, doctor, start, stop, destroy, init, db, update, network) | `TestJSONSnapshot*` against `cmd/tainer/testdata/json/*.golden` (`cmd/tainer/jsonsnap_test.go`). The goldens omit `"v"`; the test requires the live output to equal the golden plus `"v":1` |
@@ -73,10 +73,10 @@ Example of an error with a document-shaped command:
 {"v":1,"error":{"code":"update-failed","message":"pull failed"}}
 ```
 
-`destroy --nuke` never prompts under `--json`. Without `--yes` it refuses:
+`destroy` never prompts and only clears the pod's containers. The old `--clean`, `--nuke` and `--keep-images` flags are refused with `use-delete`, pointing at `tainer delete`:
 
 ```json
-{"v":1,"error":{"code":"confirmation-required","message":"destroy --nuke requires --yes in --json mode"}}
+{"v":1,"error":{"code":"use-delete","message":"destroy keeps your files now. To remove them too, run `tainer delete blog --clean`."}}
 ```
 
 ### Slugs
@@ -95,6 +95,7 @@ Example of an error with a document-shaped command:
 | `start-failed` | Start failed. |
 | `stop-failed` | Stop failed. |
 | `destroy-failed` | Destroy failed. |
+| `use-delete` | `destroy` was given `--clean`, `--nuke` or `--keep-images`; removing files is `tainer delete`. |
 | `update-failed` | Update failed (single-target update). |
 | `pod-busy` | A pod part couldn't be replaced or removed because its files were still in use (start, restart, update, destroy). Retrying later or restarting the pod usually clears it. |
 | `network-switch-failed` | Switching the network mode failed. |
@@ -238,10 +239,10 @@ The reserved pinned project `control` (the control dashboard) never appears in `
 ```
 
 ```json
-{"v": 1, "pod": "blog", "mode": "clean", "destroyed": true, "keepImages": true, "elapsedMs": 1500}
+{"v": 1, "pod": "blog", "destroyed": true, "elapsedMs": 1500}
 ```
 
-A destroy the user declined at a prompt: `{"pod":"blog","destroyed":false,"cancelled":true}`.
+`destroy` removes the pod's containers only. The pod stays registered and lists as stopped; `start` brings it back.
 
 ```json
 {"v": 1, "projectName": "blog", "manifestPath": "/p/blog/tainer.yaml", "steps": [{"action": "created", "kind": "file", "path": "tainer.yaml"}]}

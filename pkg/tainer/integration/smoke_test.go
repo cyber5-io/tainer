@@ -46,7 +46,7 @@ func TestSmokeWordPressLifecycle(t *testing.T) {
 	defer eng.Close()
 
 	t.Cleanup(func() {
-		_ = pod.Destroy(ctx, eng, name, filepath.Join(dir, name), pod.DestroyDefault, nil)
+		_ = pod.Destroy(ctx, eng, name)
 	})
 
 	res, err := pod.Start(ctx, eng, pod.StartOptions{
@@ -107,7 +107,7 @@ func TestSmokeWordPressLifecycle(t *testing.T) {
 	if err := pod.Stop(ctx, eng, name); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	if err := pod.Destroy(ctx, eng, name, filepath.Join(dir, name), pod.DestroyDefault, nil); err != nil {
+	if err := pod.Destroy(ctx, eng, name); err != nil {
 		t.Fatalf("Destroy: %v", err)
 	}
 }
