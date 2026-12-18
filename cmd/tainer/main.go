@@ -54,6 +54,7 @@ import (
 	"github.com/cyber5-io/tainer/pkg/tainer/tui"
 	tuilist "github.com/cyber5-io/tainer/pkg/tainer/tui/list"
 	tuiwizard "github.com/cyber5-io/tainer/pkg/tainer/tui/wizard"
+	"github.com/cyber5-io/tainer/pkg/tainer/validate"
 )
 
 // version is stamped at link time; see Makefile.
@@ -1105,6 +1106,10 @@ func cmdInit(args []string) {
 		must(withCode("invalid-arguments", errors.New("Give --dir a folder: `tainer init wordpress --dir ~/sites/blog`.")))
 	}
 
+	if len(rest) < 1 && dirGiven {
+		must(withCode("invalid-arguments", errors.New("Add a type so tainer knows what to build there: tainer init wordpress --dir ~/sites/blog")))
+	}
+
 	if len(rest) < 1 {
 		// Wizard mode: bare `tainer init` on a real terminal launches
 		// the full-screen TUI. Piped/scripted invocations get the
@@ -1137,7 +1142,10 @@ func cmdInit(args []string) {
 	}
 	dir, err := resolveInitDir(dirArg, dirGiven)
 	must(err)
-	must(guardInitName(effectiveInitName(opts.Name, dir), pinnedOverride))
+	initName := effectiveInitName(opts.Name, dir)
+	must(guardInitName(initName, pinnedOverride))
+	must(validate.ProjectName(initName))
+	must(createInitDir(dir))
 	switch mode {
 	case tui.ModeJSON:
 		runInitJSON(opts, dir)
@@ -1188,7 +1196,7 @@ func expandInitDir(arg string) (string, error) {
 
 // resolveInitDir turns --dir (or the working directory) into the absolute
 // folder init scaffolds into: absolute first so the registry never stores a
-// relative path, guarded before anything is created, then created.
+// relative path, guarded, and left uncreated until the caller has cleared the name.
 func resolveInitDir(dirArg string, given bool) (string, error) {
 	if !given {
 		cwd, err := os.Getwd()
@@ -1207,10 +1215,16 @@ func resolveInitDir(dirArg string, given bool) (string, error) {
 	if st, err := os.Stat(dir); err == nil && !st.IsDir() {
 		return "", withCode("not-a-folder", fmt.Errorf("%s is a file, not a folder. Pick a folder for the pod instead.", dir))
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", withCode("invalid-folder", fmt.Errorf("couldn't create %s: %w", dir, err))
-	}
 	return dir, nil
+}
+
+// createInitDir makes the folder init scaffolds into. It runs only after the
+// name is cleared, so a refused init leaves nothing behind.
+func createInitDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return withCode("invalid-folder", fmt.Errorf("couldn't create %s: %w", dir, err))
+	}
+	return nil
 }
 
 // canonicalProjectType normalises shorthand aliases into the canonical

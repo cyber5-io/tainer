@@ -85,3 +85,18 @@ func TestDefaultDirOrHomeFallsBack(t *testing.T) {
 		t.Fatalf("gone dir: got %q, want %q", got, home)
 	}
 }
+
+func TestSetDefaultDirStoresTheCleanPath(t *testing.T) {
+	home := isolatedHome(t)
+	dir := filepath.Join(home, "sites")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetDefaultDir(dir + "/"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadSettings()
+	if err != nil || s.DefaultDir != dir {
+		t.Fatalf("got %+v, %v, want %q", s, err, dir)
+	}
+}

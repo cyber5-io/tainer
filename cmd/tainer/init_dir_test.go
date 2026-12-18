@@ -123,3 +123,38 @@ func TestInitDirRefusesRelativeAndOtherUsers(t *testing.T) {
 		t.Error("relative folder created")
 	}
 }
+
+func TestInitDirWithoutTypeIsRefused(t *testing.T) {
+	home := initHome(t)
+	target := filepath.Join(home, "sites", "blog")
+	doc, raw, exit := runCmd(t, cmdInit, "--dir", target, "--json")
+	if exit != 1 || doc.Error.Code != "invalid-arguments" {
+		t.Fatalf("exit %d %s", exit, raw)
+	}
+	if !strings.Contains(doc.Error.Message, "tainer init wordpress --dir") {
+		t.Errorf("copy should show the working form: %s", doc.Error.Message)
+	}
+	if _, err := os.Stat(target); err == nil {
+		t.Error("folder created")
+	}
+}
+
+func TestInitDirLeavesNoFolderWhenTheNameIsRefused(t *testing.T) {
+	home := initHome(t)
+	target := filepath.Join(home, "sites", "control")
+	doc, raw, exit := runCmd(t, cmdInit, "wp", "--dir", target, "--json")
+	if exit != 1 || doc.Error.Code != "invalid-arguments" {
+		t.Fatalf("exit %d %s", exit, raw)
+	}
+	if _, err := os.Stat(target); err == nil {
+		t.Error("stray folder left behind")
+	}
+	bad := filepath.Join(home, "sites", "fresh")
+	_, raw, exit = runCmd(t, cmdInit, "wp", "Not A Name!", "--dir", bad, "--json")
+	if exit != 1 {
+		t.Fatalf("exit %d %s", exit, raw)
+	}
+	if _, err := os.Stat(bad); err == nil {
+		t.Error("stray folder left behind for an invalid name")
+	}
+}

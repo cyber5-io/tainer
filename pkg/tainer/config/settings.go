@@ -61,7 +61,8 @@ func SetDefaultDir(dir string) error {
 			return err
 		}
 	}
-	return updateSettings(func(s *Settings) { s.DefaultDir = dir })
+	clean := filepath.Clean(dir)
+	return updateSettings(func(s *Settings) { s.DefaultDir = clean })
 }
 
 func updateSettings(change func(*Settings)) error {
