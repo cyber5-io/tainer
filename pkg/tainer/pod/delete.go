@@ -158,6 +158,10 @@ func exportFailed(name string, err error) error {
 // preflight refuses tiers 2 and 3 for a pod registered at a folder whose
 // whitelisted names are too dangerous to touch: the home folder itself, or
 // a folder that is or holds tainer's own state.
+//
+// A folder inside tainer's own state is refused too. The built-in control pod
+// lives there, but the CLI's pinned-pod guard refuses it before delete gets
+// this far.
 func (t *deleteTarget) preflight(tier DeleteTier) error {
 	if tier == TierForget || t.registered == "" {
 		return nil

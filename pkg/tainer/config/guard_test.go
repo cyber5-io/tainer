@@ -60,3 +60,20 @@ func TestUnsafeProjectDir(t *testing.T) {
 		t.Errorf("missing child of home refused: %v", err)
 	}
 }
+
+// A path under a regular file can't be resolved (ENOTDIR), but its nearest
+// resolvable ancestor is a link into home, so it is still home's.
+func TestUnsafeProjectDirResolvesPastUnresolvableTail(t *testing.T) {
+	home := isolatedHome(t)
+	outer := t.TempDir()
+	link := filepath.Join(outer, "homelink")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".cyberstack"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := UnsafeProjectDir(filepath.Join(link, ".cyberstack", "x")); err == nil {
+		t.Error("path under a file inside ~/.cyberstack via a symlink was accepted")
+	}
+}

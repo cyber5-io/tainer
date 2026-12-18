@@ -52,15 +52,24 @@ func UnsafeProjectDir(dir string) error {
 }
 
 // canonicalPath is p made absolute, cleaned and with links resolved as far as
-// the path exists.
+// the path can be: on any resolution error (missing, not a directory,
+// unreadable) the nearest resolvable ancestor is resolved and the rest joined
+// on, so the result is never less resolved than that ancestor.
 func canonicalPath(p string) string {
-	if r, err := resolveExisting(p); err == nil {
-		return r
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
 	}
-	if abs, err := filepath.Abs(p); err == nil {
-		return abs
+	rest := ""
+	for cur := abs; ; cur = filepath.Dir(cur) {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest)
+		}
+		if filepath.Dir(cur) == cur {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
 	}
-	return filepath.Clean(p)
 }
 
 // IsWithin reports whether p is dir or sits inside it.

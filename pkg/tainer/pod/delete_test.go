@@ -512,8 +512,10 @@ func TestCleanWithUnreadableManifestChangesNothing(t *testing.T) {
 	assertUntouched(t, f, before)
 }
 
+// A pod folder inside tainer's own state is refused on purpose, the built-in
+// control pod included.
 func TestCleanAndNukeRefuseDangerousFolders(t *testing.T) {
-	for _, where := range []string{"home", "config", "cyberstack", "holds config"} {
+	for _, where := range []string{"home", "config", "cyberstack", "holds config", "inside config", "inside cyberstack"} {
 		t.Run(where, func(t *testing.T) {
 			f := newDelFixture(t, delManifestNoDB, nil, nil)
 			home, _ := os.UserHomeDir()
@@ -527,6 +529,10 @@ func TestCleanAndNukeRefuseDangerousFolders(t *testing.T) {
 				dir = filepath.Join(home, ".cyberstack")
 			case "holds config":
 				dir = filepath.Dir(config.BaseDir())
+			case "inside config":
+				dir = filepath.Join(config.BaseDir(), "control")
+			case "inside cyberstack":
+				dir = filepath.Join(home, ".cyberstack", "pods", "x")
 			}
 			mustMkdir(t, dir)
 			mustWrite(t, filepath.Join(dir, "tainer.yaml"), strings.ReplaceAll(delManifestNoDB, "%s", f.name))
