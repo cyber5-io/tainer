@@ -79,6 +79,9 @@ func TestSettingsSetRefusals(t *testing.T) {
 	home := settingsHome(t)
 	file := filepath.Join(home, "f.txt")
 	_ = os.WriteFile(file, nil, 0o644)
+	if err := os.MkdirAll(filepath.Join(home, ".config", "tainer", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		args []string
 		code string
@@ -89,7 +92,8 @@ func TestSettingsSetRefusals(t *testing.T) {
 		{[]string{"nope"}, "invalid-arguments"},
 		{[]string{"set", "default-dir", "relative/dir"}, "invalid-folder"},
 		{[]string{"set", "default-dir", file}, "invalid-folder"},
-		{[]string{"set", "default-dir", filepath.Join(home, ".config", "tainer")}, "invalid-folder"},
+		{[]string{"set", "default-dir", filepath.Join(home, ".config", "tainer")}, "unsafe-folder"},
+		{[]string{"set", "default-dir", filepath.Join(home, ".config", "tainer", "x")}, "unsafe-folder"},
 	} {
 		doc, raw, exit := runCmd(t, cmdSettings, append(c.args, "--json")...)
 		if exit != 1 || doc.Error.Code != c.code || doc.Error.Message == "" {

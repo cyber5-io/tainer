@@ -56,11 +56,9 @@ func SetDefaultDir(dir string) error {
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return fmt.Errorf("%s isn't a folder that exists. Create it first, or pick another.", dir)
 	}
-	d := canonicalPath(dir)
-	home, _ := os.UserHomeDir()
-	for _, guarded := range []string{BaseDir(), filepath.Join(home, ".cyberstack")} {
-		if IsWithin(d, canonicalPath(guarded)) {
-			return fmt.Errorf("%s holds tainer's own files, so new pods can't go there. Pick another folder.", dir)
+	if home, err := os.UserHomeDir(); err != nil || canonicalPath(dir) != canonicalPath(home) {
+		if err := UnsafeProjectDir(dir); err != nil {
+			return err
 		}
 	}
 	return updateSettings(func(s *Settings) { s.DefaultDir = dir })
