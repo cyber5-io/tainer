@@ -99,10 +99,11 @@ Example of an error with a document-shaped command:
 | `destroy-failed` | Destroy failed. |
 | `delete-failed` | Delete failed part-way for a reason with no more specific slug. |
 | `export-failed` | `delete --clean`: the database couldn't be exported, so nothing was changed. Start the pod and retry, or use plain `delete` or `--nuke`. |
-| `unsafe-folder` | `delete --clean` or `--nuke`: the pod's folder is your home or a config directory, so tainer won't remove files from it. Plain `delete` still works. |
+| `unsafe-folder` | `init` (the target folder, `--dir` or the working directory, is your home or holds tainer's own files) or `delete --clean` or `--nuke`: the pod's folder is your home or a config directory, so tainer won't remove files from it. Plain `delete` still works. |
 | `flag-conflict` | `delete` was given both `--clean` and `--nuke`. |
 | `use-delete` | `destroy` was given `--clean`, `--nuke` or `--keep-images`; removing files is `tainer delete`. |
 | `unknown-setting` | `settings set` was given a key that isn't a setting. Today only `default-dir` exists. |
+| `not-a-folder` | `init --dir`: the path is a file, not a folder. Nothing is created. |
 | `invalid-folder` | `settings set default-dir`: the path isn't a full path, isn't a folder that exists, or holds tainer's own files (that last case is `unsafe-folder`). |
 | `folder-required` | `folders` needs a path. |
 | `not-a-folder` | `folders`: the path doesn't exist or isn't a folder. |
@@ -260,6 +261,8 @@ The reserved pinned project `control` (the control dashboard) never appears in `
 ```
 
 `init` accepts `--size <size>` (also `--size=<size>`), one of `nano`, `small`, `medium`, `large`, `xlarge`, `xxl`, written to `pod.size` in the scaffolded `tainer.yaml`; the default is `small`. An unknown size fails with `invalid-arguments`, and the message lists the valid sizes.
+
+`init` also accepts `--dir <path>` (or `--dir=<path>`) to scaffold the pod in that folder instead of the working directory. The path is made absolute first (so the registry always holds a full path), the folder and any missing parents are created, and the project name defaults to the folder's name. A path that is a file fails with `not-a-folder`; an empty `--dir` is `invalid-arguments`. Whether or not `--dir` is given, a target that is your home folder or holds tainer's own files fails with `unsafe-folder`, so a bare `init` run in your home folder refuses. Other folders under home are fine.
 
 ### `delete`
 

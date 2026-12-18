@@ -1064,6 +1064,7 @@ func doctorHasPodResults(rep doctor.Report) bool {
 //	tainer init                  (TUI wizard — TODO: wire up tui/wizard)
 //	tainer init <type>           (name defaults to cwd basename)
 //	tainer init <type> <name>    (explicit name)
+//	tainer init ... --dir <path> (scaffold there; created if missing)
 //	tainer init ... --size <size> (pod size; default small)
 //
 // Type accepts canonical names AND common shorthands (wp/nest/next/nuxt/node).
@@ -1083,7 +1084,8 @@ func cmdInit(args []string) {
 	// fields existed on initcmd.Options since the start but were never
 	// wired to the CLI — the flags were silently swallowed as
 	// positionals. Parsed before the positional split below.
-	var phpVer, nodeVer, sizeArg string
+	var phpVer, nodeVer, sizeArg, dirArg string
+	dirGiven := false
 	positional := make([]string, 0, len(rest))
 	for i := 0; i < len(rest); i++ {
 		if v, ok := flagValue(rest[i], rest, &i, "--php"); ok {
@@ -1092,11 +1094,16 @@ func cmdInit(args []string) {
 			nodeVer = v
 		} else if v, ok := flagValue(rest[i], rest, &i, "--size"); ok {
 			sizeArg = v
+		} else if v, ok := flagValue(rest[i], rest, &i, "--dir"); ok {
+			dirArg, dirGiven = v, true
 		} else {
 			positional = append(positional, rest[i])
 		}
 	}
 	rest = positional
+	if dirGiven && dirArg == "" {
+		must(withCode("invalid-arguments", errors.New("Give --dir a folder: `tainer init wordpress --dir ~/sites/blog`.")))
+	}
 
 	if len(rest) < 1 {
 		// Wizard mode: bare `tainer init` on a real terminal launches
@@ -1104,6 +1111,9 @@ func cmdInit(args []string) {
 		// positional usage hint instead — a fullscreen program in a
 		// pipe helps nobody.
 		if mode == tui.ModeStyled && tui.IsTTY(os.Stdin.Fd()) && tui.IsTTY(os.Stdout.Fd()) {
+			if cwd, err := os.Getwd(); err == nil {
+				must(guardInitDir(cwd, false))
+			}
 			runInitWizard()
 			return
 		}
@@ -1125,15 +1135,63 @@ func cmdInit(args []string) {
 	if len(rest) >= 2 {
 		opts.Name = rest[1]
 	}
-	must(guardInitName(effectiveInitName(opts.Name), pinnedOverride))
+	dir, err := resolveInitDir(dirArg, dirGiven)
+	must(err)
+	must(guardInitName(effectiveInitName(opts.Name, dir), pinnedOverride))
 	switch mode {
 	case tui.ModeJSON:
-		runInitJSON(opts)
+		runInitJSON(opts, dir)
 	case tui.ModePlain:
-		runInitPlain(opts)
+		runInitPlain(opts, dir)
 	default:
-		runInitStyled(opts)
+		runInitStyled(opts, dir)
 	}
+}
+
+// guardInitDir refuses a folder a pod can't live in, with the CLI's
+// unsafe-folder code. fromFlag shapes the advice: someone who typed --dir
+// needs a different folder, someone running in cwd needs to move or pass one.
+func guardInitDir(dir string, fromFlag bool) error {
+	err := config.UnsafeProjectDir(dir)
+	if err == nil {
+		return nil
+	}
+	var unsafe *config.UnsafeFolderError
+	if errors.As(err, &unsafe) {
+		msg := unsafe.Msg
+		if !fromFlag {
+			msg += " Move into a project folder first, or point at one with --dir."
+		}
+		return withCode(unsafe.Code, errors.New(msg))
+	}
+	return withCode("invalid-folder", err)
+}
+
+// resolveInitDir turns --dir (or the working directory) into the absolute
+// folder init scaffolds into: absolute first so the registry never stores a
+// relative path, guarded before anything is created, then created.
+func resolveInitDir(dirArg string, given bool) (string, error) {
+	if !given {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		return cwd, guardInitDir(cwd, false)
+	}
+	dir, err := filepath.Abs(dirArg)
+	if err != nil {
+		return "", withCode("invalid-folder", err)
+	}
+	if err := guardInitDir(dir, true); err != nil {
+		return "", err
+	}
+	if st, err := os.Stat(dir); err == nil && !st.IsDir() {
+		return "", withCode("not-a-folder", fmt.Errorf("%s is a file, not a folder. Pick a folder for the pod instead.", dir))
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", withCode("invalid-folder", fmt.Errorf("couldn't create %s: %w", dir, err))
+	}
+	return dir, nil
 }
 
 // canonicalProjectType normalises shorthand aliases into the canonical
@@ -1176,7 +1234,7 @@ func runInitWizard() {
 		}
 	}
 
-	runInitStyled(opts)
+	runInitStyled(opts, cwd)
 
 	// Post-init extras the wizard offered. Git first: init a fresh repo
 	// when the user asked and none exists (initcmd already handled the
@@ -1201,9 +1259,9 @@ func runInitWizard() {
 	}
 }
 
-func runInitStyled(opts initcmd.Options) {
+func runInitStyled(opts initcmd.Options, dir string) {
 	started := time.Now()
-	res, err := initcmd.Run(opts)
+	res, err := initcmd.RunIn(opts, dir)
 	if err != nil {
 		// Open the bookend even on failure so the error block reads as
 		// a complete frame instead of a bare error line. Skip the name
@@ -1260,8 +1318,8 @@ func initStepLine(s initcmd.Step, muted lipgloss.Style) string {
 	}
 }
 
-func runInitPlain(opts initcmd.Options) {
-	res, err := initcmd.Run(opts)
+func runInitPlain(opts initcmd.Options, dir string) {
+	res, err := initcmd.RunIn(opts, dir)
 	if err != nil {
 		must(err)
 	}
@@ -1291,8 +1349,8 @@ func runInitPlain(opts initcmd.Options) {
 	fmt.Println("Next: tainer start")
 }
 
-func runInitJSON(opts initcmd.Options) {
-	res, err := initcmd.Run(opts)
+func runInitJSON(opts initcmd.Options, dir string) {
+	res, err := initcmd.RunIn(opts, dir)
 	if err != nil {
 		must(withCode("init-failed", err))
 	}
@@ -3634,14 +3692,10 @@ func emitNetworkSetJSON(res *networkcmd.SwitchResult, err error, elapsed time.Du
 }
 
 // effectiveInitName is the project name init will use: the given one, or the
-// working directory's base name when none was given.
-func effectiveInitName(name string) string {
+// target folder's base name when none was given.
+func effectiveInitName(name, dir string) string {
 	if name != "" {
 		return name
 	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return ""
-	}
-	return filepath.Base(cwd)
+	return filepath.Base(dir)
 }
