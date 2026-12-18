@@ -162,49 +162,17 @@ func (t *deleteTarget) preflight(tier DeleteTier) error {
 	if tier == TierForget || t.registered == "" {
 		return nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	err := config.UnsafeProjectDir(t.registered)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, config.ErrNoHome) {
 		return &DeleteRefusedError{Code: DeleteCodeUnsafeFolder, Err: err,
 			Msg: "Nothing was deleted: tainer couldn't find your home folder to check this pod's folder is safe to clean. Run tainer delete to forget the pod and leave its files alone."}
-	}
-	dir := canonicalPath(t.registered)
-	unsafe := dir == canonicalPath(home)
-	for _, guarded := range []string{config.BaseDir(), filepath.Join(home, ".cyberstack")} {
-		if isWithin(canonicalPath(guarded), dir) {
-			unsafe = true
-		}
-	}
-	if !unsafe {
-		return nil
 	}
 	return &DeleteRefusedError{Code: DeleteCodeUnsafeFolder,
 		Msg: fmt.Sprintf("Nothing was deleted: %s lives in %s, which is your home folder or holds tainer's own files, so tainer won't clean it. "+
 			"Run tainer delete to forget the pod and leave its files alone.", t.name, t.registered)}
-}
-
-// canonicalPath is p made absolute, cleaned and with symlinks resolved as
-// far as the path exists.
-func canonicalPath(p string) string {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return filepath.Clean(p)
-	}
-	rest := ""
-	for cur := abs; ; cur = filepath.Dir(cur) {
-		if r, err := filepath.EvalSymlinks(cur); err == nil {
-			return filepath.Join(r, rest)
-		}
-		if filepath.Dir(cur) == cur {
-			return abs
-		}
-		rest = filepath.Join(filepath.Base(cur), rest)
-	}
-}
-
-// isWithin reports whether p is dir or sits inside it.
-func isWithin(p, dir string) bool {
-	rel, err := filepath.Rel(dir, p)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 // needsExport reports whether tier 2 must dump a database before removing
