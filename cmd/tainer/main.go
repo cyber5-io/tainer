@@ -1167,6 +1167,25 @@ func guardInitDir(dir string, fromFlag bool) error {
 	return withCode("invalid-folder", err)
 }
 
+// expandInitDir makes a --dir value a full path: a leading ~ means the home
+// folder, anything else must already be absolute. Relative paths are refused
+// because callers without a shell (the dashboard) have no working folder the
+// user can see.
+func expandInitDir(arg string) (string, error) {
+	askFull := withCode("invalid-folder", errors.New("Give the full path — like /Users/you/sites/blog (or start it with ~/)."))
+	if arg == "~" || strings.HasPrefix(arg, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return "", withCode("invalid-folder", errors.New("tainer couldn't find your home folder to expand ~. Give the full path instead."))
+		}
+		arg = filepath.Join(home, arg[1:])
+	}
+	if !filepath.IsAbs(arg) {
+		return "", askFull
+	}
+	return filepath.Clean(arg), nil
+}
+
 // resolveInitDir turns --dir (or the working directory) into the absolute
 // folder init scaffolds into: absolute first so the registry never stores a
 // relative path, guarded before anything is created, then created.
@@ -1178,9 +1197,9 @@ func resolveInitDir(dirArg string, given bool) (string, error) {
 		}
 		return cwd, guardInitDir(cwd, false)
 	}
-	dir, err := filepath.Abs(dirArg)
+	dir, err := expandInitDir(dirArg)
 	if err != nil {
-		return "", withCode("invalid-folder", err)
+		return "", err
 	}
 	if err := guardInitDir(dir, true); err != nil {
 		return "", err

@@ -9,14 +9,30 @@ import (
 	"github.com/cyber5-io/tainer/pkg/tainer/registry"
 )
 
-func TestInitDirRegistersAbsolutePathFromRelative(t *testing.T) {
+// initHome isolates HOME and runs the test from a throwaway working folder,
+// failing if anything leaves a literal ~ entry behind in it.
+func initHome(t *testing.T) string {
+	t.Helper()
 	home := settingsHome(t)
-	t.Chdir(home)
-	doc, raw, exit := runCmd(t, cmdInit, "wp", "--dir", "sites/blog", "--json")
+	work := t.TempDir()
+	t.Chdir(work)
+	t.Cleanup(func() {
+		if _, err := os.Lstat(filepath.Join(work, "~")); err == nil {
+			t.Error("a literal ~ folder was created in the working folder")
+		}
+	})
+	return home
+}
+
+func TestInitDirExpandsTilde(t *testing.T) {
+	home := initHome(t)
+	_, raw, exit := runCmd(t, cmdInit, "wp", "--dir", "~/sites/blog", "--json")
 	if exit != -1 {
 		t.Fatalf("exit %d %s", exit, raw)
 	}
-	_ = doc
+	if _, err := os.Stat(filepath.Join(home, "~")); err == nil {
+		t.Error("literal ~ folder created")
+	}
 	want := filepath.Join(home, "sites", "blog")
 	if _, err := os.Stat(filepath.Join(want, "tainer.yaml")); err != nil {
 		t.Fatalf("missing manifest: %v", err)
@@ -28,7 +44,7 @@ func TestInitDirRegistersAbsolutePathFromRelative(t *testing.T) {
 }
 
 func TestInitDirNameDefaultsToTargetBasename(t *testing.T) {
-	home := settingsHome(t)
+	home := initHome(t)
 	_, raw, exit := runCmd(t, cmdInit, "wp", "--dir="+filepath.Join(home, "shop"), "--json")
 	if exit != -1 || !strings.Contains(raw, `"projectName": "shop"`) {
 		t.Fatalf("exit %d %s", exit, raw)
@@ -36,7 +52,7 @@ func TestInitDirNameDefaultsToTargetBasename(t *testing.T) {
 }
 
 func TestInitDirRefusesFile(t *testing.T) {
-	home := settingsHome(t)
+	home := initHome(t)
 	f := filepath.Join(home, "afile")
 	_ = os.WriteFile(f, nil, 0o644)
 	doc, raw, exit := runCmd(t, cmdInit, "wp", "--dir", f, "--json")
@@ -49,7 +65,7 @@ func TestInitDirRefusesFile(t *testing.T) {
 }
 
 func TestInitRefusesUnsafeFolders(t *testing.T) {
-	home := settingsHome(t)
+	home := initHome(t)
 	child := filepath.Join(home, "child")
 	if err := os.Mkdir(child, 0o755); err != nil {
 		t.Fatal(err)
@@ -79,9 +95,31 @@ func TestInitRefusesUnsafeFolders(t *testing.T) {
 }
 
 func TestInitDirMissingValue(t *testing.T) {
-	settingsHome(t)
+	initHome(t)
 	doc, raw, exit := runCmd(t, cmdInit, "wp", "--dir", "--json")
 	if exit != 1 || doc.Error.Code == "" {
 		t.Fatalf("exit %d %s", exit, raw)
+	}
+}
+
+func TestInitDirTildeAloneIsHome(t *testing.T) {
+	initHome(t)
+	doc, raw, exit := runCmd(t, cmdInit, "wp", "--dir", "~", "--json")
+	if exit != 1 || doc.Error.Code != "unsafe-folder" {
+		t.Fatalf("exit %d %s", exit, raw)
+	}
+}
+
+func TestInitDirRefusesRelativeAndOtherUsers(t *testing.T) {
+	home := initHome(t)
+	t.Chdir(home)
+	for _, d := range []string{"rel/path", "./x", "~bob/x"} {
+		doc, raw, exit := runCmd(t, cmdInit, "wp", "--dir", d, "--json")
+		if exit != 1 || doc.Error.Code != "invalid-folder" || !strings.Contains(doc.Error.Message, "full path") {
+			t.Errorf("%s: exit %d %s", d, exit, raw)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "rel")); err == nil {
+		t.Error("relative folder created")
 	}
 }
