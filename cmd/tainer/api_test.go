@@ -35,7 +35,9 @@ const apiGolden = `{"v":1,"commands":[` +
 	`{"name":"password-reset","json":true,"stream":false},` +
 	`{"name":"logout","json":true,"stream":false},` +
 	`{"name":"whoami","json":true,"stream":false},` +
-	`{"name":"backup","json":true,"stream":false}` +
+	`{"name":"backup","json":true,"stream":false},` +
+	`{"name":"folders","json":true,"stream":false},` +
+	`{"name":"settings","json":true,"stream":false}` +
 	`]}` + "\n"
 
 func TestAPIListsAllJSONCommands(t *testing.T) {

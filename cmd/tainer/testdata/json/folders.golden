@@ -1,0 +1,7 @@
+{
+  "path": "/home/u/sites",
+  "folders": [
+    {"name": "blog", "path": "/home/u/sites/blog"},
+    {"name": "shop", "path": "/home/u/sites/shop"}
+  ]
+}

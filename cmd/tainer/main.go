@@ -103,6 +103,10 @@ func main() {
 	case "delete":
 		cmdDelete(os.Args[2:])
 		pushBackup()
+	case "settings":
+		cmdSettings(os.Args[2:])
+	case "folders":
+		cmdFolders(os.Args[2:])
 	case "exec":
 		cmdExec(os.Args[2:])
 	case "logs":
@@ -182,6 +186,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  login | logout | whoami                sign in to your tainer account")
 	fmt.Fprintln(os.Stderr, "  signup [email] | password-reset <email>  create an account, or reset its password")
 	fmt.Fprintln(os.Stderr, "  backup now|status|restore [--overwrite]  keep your settings safe, or bring them back")
+	fmt.Fprintln(os.Stderr, "  settings [set default-dir <path>]      see or change where new pods live")
+	fmt.Fprintln(os.Stderr, "  folders <path>                         list the folders inside a folder")
 	fmt.Fprintln(os.Stderr, "  welcome                                show the quickstart screen")
 	fmt.Fprintln(os.Stderr, "  version                                print version")
 }

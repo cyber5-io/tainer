@@ -13,6 +13,7 @@ Examples are copied from the tests' own golden strings, so the page and the code
 | `tainer api --json` output | `TestAPIListsAllJSONCommands` (`cmd/tainer/api_test.go`) |
 | Error envelope | `TestJSONErrorEnvelopeAndExit` (`cmd/tainer/jsonenv_test.go`) |
 | `delete` documents and refusals | `TestJSONSnapshotDelete` against `delete-*.golden`, `TestDeleteJSONRequiresYes`, `TestDeletePinnedRefused` (`cmd/tainer/delete_test.go`) |
+| `settings` and `folders` documents and refusals | `TestJSONSnapshotSettings` against `settings.golden`, `TestJSONSnapshotFolders` against `folders.golden`, `TestSettingsSetRefusals`, `TestFoldersErrors` (`cmd/tainer/settings_test.go`, `cmd/tainer/folders_test.go`) |
 | `destroy --clean` refusal | `TestAPIDocMatchesGolden` (`cmd/tainer/api_test.go`), `TestDestroyMovedFlagsPointAtDelete` (`cmd/tainer/destroy_test.go`) |
 | `update --check` document | `TestJSONSnapshotUpdateCheck` against `update-check.golden` (`cmd/tainer/jsonsnap_test.go`), and `TestUpdateCheckRejectsCombinedModes` (`cmd/tainer/updatecheck_test.go`) |
 | `update-failed` envelope | `TestFailedUpdateAndNetworkEmitEnvelope` (`cmd/tainer/jsonenv_test.go`) |
@@ -43,7 +44,7 @@ Add `--json` to a command to get this output. The gateway (section 8) always add
 `tainer api --json` lists every command that accepts `--json`. `stream` is true for commands that emit NDJSON instead of one document.
 
 ```json
-{"v":1,"commands":[{"name":"status","json":true,"stream":false},{"name":"list","json":true,"stream":false},{"name":"init","json":true,"stream":false},{"name":"start","json":true,"stream":false},{"name":"stop","json":true,"stream":false},{"name":"restart","json":true,"stream":false},{"name":"destroy","json":true,"stream":false},{"name":"delete","json":true,"stream":false},{"name":"db","json":true,"stream":false},{"name":"update","json":true,"stream":false},{"name":"network","json":true,"stream":false},{"name":"doctor","json":true,"stream":false},{"name":"logs","json":true,"stream":true},{"name":"exec","json":true,"stream":true},{"name":"config","json":true,"stream":false},{"name":"api","json":true,"stream":false},{"name":"watch","json":true,"stream":true},{"name":"login","json":true,"stream":false},{"name":"signup","json":true,"stream":false},{"name":"password-reset","json":true,"stream":false},{"name":"logout","json":true,"stream":false},{"name":"whoami","json":true,"stream":false},{"name":"backup","json":true,"stream":false}]}
+{"v":1,"commands":[{"name":"status","json":true,"stream":false},{"name":"list","json":true,"stream":false},{"name":"init","json":true,"stream":false},{"name":"start","json":true,"stream":false},{"name":"stop","json":true,"stream":false},{"name":"restart","json":true,"stream":false},{"name":"destroy","json":true,"stream":false},{"name":"delete","json":true,"stream":false},{"name":"db","json":true,"stream":false},{"name":"update","json":true,"stream":false},{"name":"network","json":true,"stream":false},{"name":"doctor","json":true,"stream":false},{"name":"logs","json":true,"stream":true},{"name":"exec","json":true,"stream":true},{"name":"config","json":true,"stream":false},{"name":"api","json":true,"stream":false},{"name":"watch","json":true,"stream":true},{"name":"login","json":true,"stream":false},{"name":"signup","json":true,"stream":false},{"name":"password-reset","json":true,"stream":false},{"name":"logout","json":true,"stream":false},{"name":"whoami","json":true,"stream":false},{"name":"backup","json":true,"stream":false},{"name":"folders","json":true,"stream":false},{"name":"settings","json":true,"stream":false}]}
 ```
 
 Without `--json`, `tainer api` and `tainer watch` print a plain-text usage error on stderr and exit 1. They have no human mode.
@@ -101,6 +102,11 @@ Example of an error with a document-shaped command:
 | `unsafe-folder` | `delete --clean` or `--nuke`: the pod's folder is your home or a config directory, so tainer won't remove files from it. Plain `delete` still works. |
 | `flag-conflict` | `delete` was given both `--clean` and `--nuke`. |
 | `use-delete` | `destroy` was given `--clean`, `--nuke` or `--keep-images`; removing files is `tainer delete`. |
+| `unknown-setting` | `settings set` was given a key that isn't a setting. Today only `default-dir` exists. |
+| `invalid-folder` | `settings set default-dir`: the path isn't a full path, isn't a folder that exists, or holds tainer's own files (that last case is `unsafe-folder`). |
+| `folder-required` | `folders` needs a path. |
+| `not-a-folder` | `folders`: the path doesn't exist or isn't a folder. |
+| `folder-unreadable` | `folders`: the folder exists but you can't read it. |
 | `update-failed` | Update failed (single-target update). |
 | `pod-busy` | A pod part couldn't be replaced or removed because its files were still in use (start, restart, update, destroy). Retrying later or restarting the pod usually clears it. |
 | `network-switch-failed` | Switching the network mode failed. |
@@ -266,6 +272,22 @@ The reserved pinned project `control` (the control dashboard) never appears in `
 `removed` and `kept` list absolute paths, each with an optional human `note`; `leftovers` (`clean` and `nuke` only, omitted when empty) names what is still in the folder after the file phase and isn't in `kept`, the user's own files, directories ending in `/`; it is a display listing and nothing in it is ever removed; `warnings` (omitted when empty) holds problems that didn't stop the delete, such as one file that wouldn't go. The pod must be registered: an unknown name is `project-not-found`. With no name, the working directory must be exactly a pod's folder; a subdirectory of a pod does not resolve.
 
 Delete asks first. Under `--json`, or whenever input isn't a terminal, it refuses with `confirmation-required` unless `--yes` (or `-y`) is given. The dashboard confirms with the user itself and always sends `--yes`; the gateway only adds `--json`, so a call without `--yes` refuses with `confirmation-required`, which is the safety net. `control` is refused with `pod-pinned`. A `--clean` that can't export the database changes nothing and fails with `export-failed`; a `--clean` or `--nuke` on your home or a config directory fails with `unsafe-folder`; anything else is `delete-failed`.
+
+### `settings`
+
+```json
+{"v": 1, "settings": {"defaultDir": "/Users/you"}}
+```
+
+`settings --json` reports host-wide preferences. `defaultDir` is the effective folder for new pods: the one chosen, or the home folder when none was chosen or the chosen one has gone, so callers never compute the fallback. `settings set default-dir <path> --json` changes it and prints the same document. The path must be absolute and an existing folder, and must not hold tainer's own files (`unsafe-folder`); other problems with the path are `invalid-folder`. An unknown key is `unknown-setting`. Without `--json` it reads like "New pods live in /Users/you".
+
+### `folders`
+
+```json
+{"v": 1, "path": "/Users/you/sites", "folders": [{"name": "blog", "path": "/Users/you/sites/blog"}, {"name": "shop", "path": "/Users/you/sites/shop"}]}
+```
+
+`folders <path> --json` lists the immediate subfolders of `path`, for folder pickers. Folders starting with a dot are skipped, links to folders are included, and the list is sorted by name (`[]` when empty). `path` is the absolute form of the argument. A missing argument is `folder-required`, a path that isn't a folder is `not-a-folder`, and one you can't read is `folder-unreadable`. Plain mode prints the names one per line.
 
 ### `db export` and `db import`
 
