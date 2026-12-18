@@ -264,3 +264,41 @@ dashboard, where delete lives. (Controller's call — flagged for Leni.)
 2. Provenance guards tier 2 as well as tier 3: an *adopted* `app/` or `.env`
    (the user's own pre-existing files) is kept and listed, even under
    `--nuke`.
+
+## Addendum (2026-12-18): where new pods live
+
+Field testing 1.6.9 surfaced a pre-existing hazard, sibling to this spec's
+Documents scenario: the dashboard's New Pod wizard sends `tainer init <type>
+<name>` with no directory, the gateway runs CLI children with `cmd.Dir` set to
+the operator's home, and init creates the pod in its cwd — so every pod created
+from the dashboard or menu landed at `$HOME` (observed live: `Created at
+/Users/lenineto/tainer.yaml`). Three-layer fix, ruled by Leni:
+
+1. **`tainer init --dir <path>`** — inits there, creating the folder (and
+   parents) if missing. Without the flag, init keeps today's cwd behaviour:
+   a terminal user cd's first; the dashboard can't, so it always passes
+   `--dir`.
+2. **Init guard** — init refuses to make the project folder `$HOME` itself,
+   or anything that is or contains the tainer config dir or `~/.cyberstack`
+   (the delete fence's mirror). The error suggests `--dir` or cd'ing into a
+   project folder. A *child* of `$HOME` is of course fine.
+3. **The wizard gets a real folder picker.** Selecting a folder puts its full
+   path in a text field; the user can keep typing to extend it (`/path/to/dir`
+   + typing `/test` → `/path/to/dir/test`) and create the pod there. The field
+   prefills `<default-dir>/<pod-name>`.
+4. **`default-dir` host setting** — set once, used for every prefill.
+   Defaults to `$HOME`. Lives in a new host-level settings store
+   (`~/.config/tainer/settings.json`), readable/writable from the CLI and
+   surfaced in the dashboard's settings panel.
+
+Mechanism for the picker (controller's call — a browser cannot read host
+paths, remote dashboards included): a new read-only listing command, `tainer
+folders <path> --json`, returning the subdirectories of an absolute path
+(directories only, dot-folders skipped, operator permissions; errors for
+non-dirs). It joins the gateway allow-list and the dashboard relay like every
+other command — no new exposure beyond the already-allowed `exec`. The wizard
+renders it as a navigable folder browser feeding the path field.
+
+Controller calls to check on review: command spellings (`tainer folders`,
+`tainer settings get|set default-dir`), settings file name/shape, dot-folders
+hidden, picker starting at `default-dir`.
