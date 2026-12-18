@@ -99,14 +99,13 @@ Example of an error with a document-shaped command:
 | `destroy-failed` | Destroy failed. |
 | `delete-failed` | Delete failed part-way for a reason with no more specific slug. |
 | `export-failed` | `delete --clean`: the database couldn't be exported, so nothing was changed. Start the pod and retry, or use plain `delete` or `--nuke`. |
-| `unsafe-folder` | `init` (the target folder, `--dir` or the working directory, is your home or holds tainer's own files) or `delete --clean` or `--nuke`: the pod's folder is your home or a config directory, so tainer won't remove files from it. Plain `delete` still works. |
+| `unsafe-folder` | The folder is your home folder, or sits inside or holds tainer's own files. Three commands check this: `init` (the `--dir` folder, or the working directory) refuses to scaffold there; `settings set default-dir` refuses to make it the default (your home folder itself is allowed there); `delete --clean` or `--nuke` refuses to remove files from there. Plain `delete` still works. |
 | `flag-conflict` | `delete` was given both `--clean` and `--nuke`. |
 | `use-delete` | `destroy` was given `--clean`, `--nuke` or `--keep-images`; removing files is `tainer delete`. |
 | `unknown-setting` | `settings set` was given a key that isn't a setting. Today only `default-dir` exists. |
-| `not-a-folder` | `init --dir`: the path is a file, not a folder. Nothing is created. |
-| `invalid-folder` | `settings set default-dir`: the path isn't a full path, isn't a folder that exists, or holds tainer's own files (that last case is `unsafe-folder`). |
+| `not-a-folder` | The path is a file, or (for `folders`) doesn't exist or isn't a folder. For `init --dir` a file at the path means nothing is created. |
+| `invalid-folder` | `settings set default-dir` got a path that isn't a full path or isn't an existing folder. `init --dir` fails with it when the folder can't be created. |
 | `folder-required` | `folders` needs a path. |
-| `not-a-folder` | `folders`: the path doesn't exist or isn't a folder. |
 | `folder-unreadable` | `folders`: the folder exists but you can't read it. |
 | `update-failed` | Update failed (single-target update). |
 | `pod-busy` | A pod part couldn't be replaced or removed because its files were still in use (start, restart, update, destroy). Retrying later or restarting the pod usually clears it. |
@@ -262,7 +261,7 @@ The reserved pinned project `control` (the control dashboard) never appears in `
 
 `init` accepts `--size <size>` (also `--size=<size>`), one of `nano`, `small`, `medium`, `large`, `xlarge`, `xxl`, written to `pod.size` in the scaffolded `tainer.yaml`; the default is `small`. An unknown size fails with `invalid-arguments`, and the message lists the valid sizes.
 
-`init` also accepts `--dir <path>` (or `--dir=<path>`) to scaffold the pod in that folder instead of the working directory. The path is made absolute first (so the registry always holds a full path), the folder and any missing parents are created, and the project name defaults to the folder's name. A path that is a file fails with `not-a-folder`; an empty `--dir` is `invalid-arguments`. Whether or not `--dir` is given, a target that is your home folder or holds tainer's own files fails with `unsafe-folder`, so a bare `init` run in your home folder refuses. Other folders under home are fine.
+`init` also accepts `--dir <path>` (or `--dir=<path>`) to scaffold the pod in that folder instead of the working directory. The path is made absolute first (so the registry always holds a full path), the folder and any missing parents are created, and the project name defaults to the folder's name. A path that is a file fails with `not-a-folder`; an empty `--dir` is `invalid-arguments`. Whether or not `--dir` is given, a target that is your home folder, or sits inside or holds tainer's own files, fails with `unsafe-folder`, so a bare `init` run in your home folder refuses. Other folders under home are fine.
 
 ### `delete`
 
@@ -282,7 +281,7 @@ Delete asks first. Under `--json`, or whenever input isn't a terminal, it refuse
 {"v": 1, "settings": {"defaultDir": "/Users/you"}}
 ```
 
-`settings --json` reports host-wide preferences. `defaultDir` is the effective folder for new pods: the one chosen, or the home folder when none was chosen or the chosen one has gone, so callers never compute the fallback. `settings set default-dir <path> --json` changes it and prints the same document. The path must be absolute and an existing folder, and must not hold tainer's own files (`unsafe-folder`); other problems with the path are `invalid-folder`. An unknown key is `unknown-setting`. Without `--json` it reads like "New pods live in /Users/you".
+`settings --json` reports host-wide preferences. `defaultDir` is the effective folder for new pods: the one chosen, or the home folder when none was chosen or the chosen one has gone, so callers never compute the fallback. `settings set default-dir <path> --json` changes it and prints the same document. The path must be absolute and an existing folder; a folder that is inside or holds tainer's own files fails with `unsafe-folder` (your home folder itself is fine). Other problems with the path are `invalid-folder`. An unknown key is `unknown-setting`. Without `--json` it reads like "New pods live in /Users/you".
 
 ### `folders`
 
@@ -521,7 +520,7 @@ For tools running in a pod (the control webapp), CyberStack exposes the CLI over
 | `POST /v1/cli/{cmd}` | Body `{"args":["..."]}`. Runs `tainer {cmd} --json <args>` (argv exec, no shell) and relays stdout. `logs`, `exec` and `watch` stream as `application/x-ndjson`; the rest return `application/json`. |
 | `GET /v1/watch` | The event stream (section 3), same lines as `tainer watch --json`. |
 
-`{cmd}` must be one of: `status`, `list`, `init`, `start`, `stop`, `restart`, `destroy`, `delete`, `db`, `update`, `network`, `doctor`, `logs`, `exec`, `config`, `api`, `watch`, `login`, `signup`, `password-reset`, `logout`, `whoami`. The request body may also carry an optional `"stdin"` string, which the gateway writes to the CLI's standard input; it is permitted only for `login` and `signup` (which read their credentials there) and refused for every other command. Anything else (`ssh`, `menu`, ...) is refused. The gateway adds `--json` itself and drops any `--json` or `--json=...` in your args that comes before a bare `--`.
+`{cmd}` must be one of: `status`, `list`, `init`, `start`, `stop`, `restart`, `destroy`, `delete`, `db`, `update`, `network`, `doctor`, `logs`, `exec`, `config`, `api`, `watch`, `login`, `signup`, `password-reset`, `logout`, `whoami`, `folders`, `settings`. The request body may also carry an optional `"stdin"` string, which the gateway writes to the CLI's standard input; it is permitted only for `login` and `signup` (which read their credentials there) and refused for every other command. Anything else (`ssh`, `menu`, ...) is refused. The gateway adds `--json` itself and drops any `--json` or `--json=...` in your args that comes before a bare `--`.
 
 ### Authentication
 
