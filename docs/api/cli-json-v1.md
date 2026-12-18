@@ -99,12 +99,12 @@ Example of an error with a document-shaped command:
 | `destroy-failed` | Destroy failed. |
 | `delete-failed` | Delete failed part-way for a reason with no more specific slug. |
 | `export-failed` | `delete --clean`: the database couldn't be exported, so nothing was changed. Start the pod and retry, or use plain `delete` or `--nuke`. |
-| `unsafe-folder` | The folder is your home folder, or sits inside or holds tainer's own files. Three commands check this: `init` (the `--dir` folder, or the working directory) refuses to scaffold there; `settings set default-dir` refuses to make it the default (your home folder itself is allowed there); `delete --clean` or `--nuke` refuses to remove files from there. Plain `delete` still works. |
+| `unsafe-folder` | `init` (the `--dir` folder, or the working directory) and `delete --clean` or `--nuke` refuse your home folder, or any folder that is, sits inside, or holds tainer's own files (its settings folder and `~/.cyberstack`). `settings set default-dir` refuses the same folders, except your home folder itself, which is fine as the default. Plain `delete` still works. |
 | `flag-conflict` | `delete` was given both `--clean` and `--nuke`. |
 | `use-delete` | `destroy` was given `--clean`, `--nuke` or `--keep-images`; removing files is `tainer delete`. |
 | `unknown-setting` | `settings set` was given a key that isn't a setting. Today only `default-dir` exists. |
 | `not-a-folder` | The path is a file, or (for `folders`) doesn't exist or isn't a folder. For `init --dir` a file at the path means nothing is created. |
-| `invalid-folder` | `settings set default-dir` got a path that isn't a full path or isn't an existing folder. `init --dir` fails with it when the folder can't be created. |
+| `invalid-folder` | `settings set default-dir` got a path that isn't absolute or isn't an existing folder. `init --dir` fails with it when the folder can't be created. |
 | `folder-required` | `folders` needs a path. |
 | `folder-unreadable` | `folders`: the folder exists but you can't read it. |
 | `update-failed` | Update failed (single-target update). |
@@ -261,7 +261,7 @@ The reserved pinned project `control` (the control dashboard) never appears in `
 
 `init` accepts `--size <size>` (also `--size=<size>`), one of `nano`, `small`, `medium`, `large`, `xlarge`, `xxl`, written to `pod.size` in the scaffolded `tainer.yaml`; the default is `small`. An unknown size fails with `invalid-arguments`, and the message lists the valid sizes.
 
-`init` also accepts `--dir <path>` (or `--dir=<path>`) to scaffold the pod in that folder instead of the working directory. The path is made absolute first (so the registry always holds a full path), the folder and any missing parents are created, and the project name defaults to the folder's name. A path that is a file fails with `not-a-folder`; an empty `--dir` is `invalid-arguments`. Whether or not `--dir` is given, a target that is your home folder, or sits inside or holds tainer's own files, fails with `unsafe-folder`, so a bare `init` run in your home folder refuses. Other folders under home are fine.
+`init` also accepts `--dir <path>` (or `--dir=<path>`) to scaffold the pod in that folder instead of the working directory. The path is made absolute first (so the registry always holds an absolute path), the folder and any missing parents are created, and the project name defaults to the folder's name. A path that is a file fails with `not-a-folder`; a folder that can't be created fails with `invalid-folder`; an empty `--dir` is `invalid-arguments`. Whether or not `--dir` is given, a target that is your home folder, or any folder that is, sits inside, or holds tainer's own files, fails with `unsafe-folder`, so a bare `init` run in your home folder refuses. Other folders under home are fine.
 
 ### `delete`
 
@@ -273,7 +273,7 @@ The reserved pinned project `control` (the control dashboard) never appears in `
 
 `removed` and `kept` list absolute paths, each with an optional human `note`; `leftovers` (`clean` and `nuke` only, omitted when empty) names what is still in the folder after the file phase and isn't in `kept`, the user's own files, directories ending in `/`; it is a display listing and nothing in it is ever removed; `warnings` (omitted when empty) holds problems that didn't stop the delete, such as one file that wouldn't go. The pod must be registered: an unknown name is `project-not-found`. With no name, the working directory must be exactly a pod's folder; a subdirectory of a pod does not resolve.
 
-Delete asks first. Under `--json`, or whenever input isn't a terminal, it refuses with `confirmation-required` unless `--yes` (or `-y`) is given. The dashboard confirms with the user itself and always sends `--yes`; the gateway only adds `--json`, so a call without `--yes` refuses with `confirmation-required`, which is the safety net. `control` is refused with `pod-pinned`. A `--clean` that can't export the database changes nothing and fails with `export-failed`; a `--clean` or `--nuke` on your home or a config directory fails with `unsafe-folder`; anything else is `delete-failed`.
+Delete asks first. Under `--json`, or whenever input isn't a terminal, it refuses with `confirmation-required` unless `--yes` (or `-y`) is given. The dashboard confirms with the user itself and always sends `--yes`; the gateway only adds `--json`, so a call without `--yes` refuses with `confirmation-required`, which is the safety net. `control` is refused with `pod-pinned`. A `--clean` that can't export the database changes nothing and fails with `export-failed`; a `--clean` or `--nuke` on your home folder, or on any folder that is, sits inside, or holds tainer's own files, fails with `unsafe-folder`; anything else is `delete-failed`.
 
 ### `settings`
 
@@ -281,7 +281,7 @@ Delete asks first. Under `--json`, or whenever input isn't a terminal, it refuse
 {"v": 1, "settings": {"defaultDir": "/Users/you"}}
 ```
 
-`settings --json` reports host-wide preferences. `defaultDir` is the effective folder for new pods: the one chosen, or the home folder when none was chosen or the chosen one has gone, so callers never compute the fallback. `settings set default-dir <path> --json` changes it and prints the same document. The path must be absolute and an existing folder; a folder that is inside or holds tainer's own files fails with `unsafe-folder` (your home folder itself is fine). Other problems with the path are `invalid-folder`. An unknown key is `unknown-setting`. Without `--json` it reads like "New pods live in /Users/you".
+`settings --json` reports host-wide preferences. `defaultDir` is the effective folder for new pods: the one chosen, or the home folder when none was chosen or the chosen one has gone, so callers never compute the fallback. `settings set default-dir <path> --json` changes it and prints the same document. The path must be absolute and an existing folder. Your home folder itself is fine; any other folder that is, sits inside, or holds tainer's own files fails with `unsafe-folder`. Other problems with the path are `invalid-folder`. An unknown key is `unknown-setting`. Without `--json` it reads like "New pods live in /Users/you".
 
 ### `folders`
 
