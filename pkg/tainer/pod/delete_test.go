@@ -349,6 +349,76 @@ func TestNukeRespectsProvenance(t *testing.T) {
 	}
 }
 
+// A managed type (WordPress) lays its own app down: the image materializes
+// app/, the database engine fills db/, and init writes .env. They are
+// tainer's at tiers 2 and 3 even when the provenance record says tainer
+// created nothing — the record a start backfill leaves on a pod that was
+// forgotten and started again.
+func TestCleanOnManagedTypeIgnoresEmptyRecord(t *testing.T) {
+	created := []string{}
+	f := newDelFixture(t, delManifestDB, append(fullTree(), "app/.env"), &created)
+
+	remove, keep, err := DeletePlan(f.name, TierClean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"app", "db", ".env"} {
+		if _, ok := itemFor(remove, f.p(rel)); !ok {
+			t.Errorf("%s not planned for removal on a managed type with an empty record", rel)
+		}
+	}
+	if _, ok := itemFor(keep, f.p("data")); !ok {
+		t.Error("data/ not kept at --clean")
+	}
+	if _, ok := itemFor(remove, f.p(".git")); ok {
+		t.Error(".git/ planned for removal — it stays the user's whatever the type")
+	}
+}
+
+func TestNukeOnManagedTypeIgnoresEmptyRecord(t *testing.T) {
+	created := []string{}
+	f := newDelFixture(t, delManifestDB, fullTree(), &created)
+
+	if _, err := Delete(context.Background(), nil, f.name, TierNuke); err != nil {
+		t.Fatal(err)
+	}
+	assertForgotten(t, f.name, f.dir)
+	for _, rel := range append([]string{"tainer.yaml", "app", "db", ".env", "data"}, scaffolding...) {
+		if exists(f.p(rel)) {
+			t.Errorf("%s survived --nuke on a managed type with an empty record", rel)
+		}
+	}
+	for _, rel := range []string{"notes.txt", "stray/keep.txt", ".git/keep.txt"} {
+		if !exists(f.p(rel)) {
+			t.Errorf("%s was removed", rel)
+		}
+	}
+}
+
+// A source type (nodejs) with an empty record is an adopted project: the
+// user's app/, .env and db/ stay at --clean, exactly as the record says.
+func TestCleanOnSourceTypeKeepsEmptyRecordFiles(t *testing.T) {
+	created := []string{}
+	f := newDelFixture(t, delManifestNoDB, fullTree(), &created)
+
+	rep, err := Delete(context.Background(), nil, f.name, TierClean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertForgotten(t, f.name, f.dir)
+	for _, rel := range []string{"app/keep.txt", "db/keep.txt", ".env", "data/keep.txt"} {
+		if !exists(f.p(rel)) {
+			t.Errorf("%s was removed from an adopted project", rel)
+		}
+	}
+	if exists(f.p("tainer.yaml")) {
+		t.Error("tainer.yaml survived --clean")
+	}
+	if _, ok := itemFor(rep.Kept, f.p("app")); !ok {
+		t.Error("app/ not reported as kept")
+	}
+}
+
 func TestNukeWhitelistOnPreProvenancePod(t *testing.T) {
 	f := newDelFixture(t, delManifestDB, append(fullTree(), "app/.env"), nil)
 

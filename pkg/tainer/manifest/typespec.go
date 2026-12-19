@@ -56,6 +56,14 @@ type TypeSpec struct {
 	// Tools are the CLI wrappers (`tainer wp`, `tainer npm`, ...)
 	// available for this type — i.e. binaries the app image ships.
 	Tools []string
+
+	// ManagedApp marks types whose app/ is laid down by the app image
+	// itself (WordPress core), not written by the user. For these,
+	// `tainer delete` treats app/, db/ and .env as tainer's at tiers 2
+	// and 3 — and data/ too at tier 3 — whatever the provenance record
+	// says, since a re-registered pod's record can't know the image
+	// materialized them.
+	ManagedApp bool
 }
 
 // nodeTools is shared by every node-flavoured type.
@@ -72,6 +80,7 @@ var typeSpecs = []TypeSpec{
 		ExecUser:       "82:82", // www-data in the alpine php images
 		ExecWorkdir:    "/var/www/app",
 		Tools:          []string{"wp", "composer", "php"},
+		ManagedApp:     true,
 	},
 	{
 		Type:           TypePHP,

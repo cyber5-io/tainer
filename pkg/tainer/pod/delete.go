@@ -217,6 +217,19 @@ func (t *deleteTarget) needsExport(tier DeleteTier) bool {
 	return t.m == nil || t.m.HasDatabase()
 }
 
+// managed reports whether the pod's type lays its own app down (the image
+// materializes app/, the database engine fills db/, init writes .env), so
+// those are tainer's at tiers 2 and 3 whatever the provenance record says.
+// A record can't know what the image put there: a pod forgotten and started
+// again carries an empty record over folders tainer filled all the same.
+func (t *deleteTarget) managed() bool {
+	if t.m == nil {
+		return false
+	}
+	spec, ok := manifest.SpecFor(t.m.Project.Type)
+	return ok && spec.ManagedApp
+}
+
 // owned reports whether tainer may remove entry (a whitelisted top-level
 // name, directories ending in "/") under the provenance rule: the record
 // governs when present; without one the whitelist does, except .git/.
@@ -294,11 +307,12 @@ func computeDeleteSet(t *deleteTarget, tier DeleteTier, planning bool) deleteSet
 
 	if t.dir != "" && tier >= TierClean {
 		in := func(rel string) string { return filepath.Join(t.dir, rel) }
+		managed := t.managed()
 		for _, f := range scaffoldingFiles {
 			rm(in(f), false, "")
 		}
 
-		if t.owned("app/") {
+		if managed || t.owned("app/") {
 			rm(in("app"), true, "")
 		} else {
 			keep(in("app"), noteAdopted)
@@ -312,7 +326,7 @@ func computeDeleteSet(t *deleteTarget, tier DeleteTier, planning bool) deleteSet
 			}
 		}
 
-		if t.owned("db/") {
+		if managed || t.owned("db/") {
 			note := ""
 			if planning && t.needsExport(tier) {
 				note = noteDBPlan
@@ -322,14 +336,14 @@ func computeDeleteSet(t *deleteTarget, tier DeleteTier, planning bool) deleteSet
 			keep(in("db"), noteAdopted)
 		}
 
-		if t.owned(".env") {
+		if managed || t.owned(".env") {
 			rm(in(".env"), false, "")
 		} else {
 			keep(in(".env"), noteAdopted)
 		}
 
 		if tier == TierNuke {
-			if t.owned("data/") {
+			if managed || t.owned("data/") {
 				rm(in("data"), true, "")
 			} else {
 				keep(in("data"), noteAdopted)
@@ -349,7 +363,7 @@ func computeDeleteSet(t *deleteTarget, tier DeleteTier, planning bool) deleteSet
 			keep(in("data"), note)
 		}
 
-		if g := planGitignore(in(".gitignore"), present(in(".env")) && !t.owned(".env")); g != nil {
+		if g := planGitignore(in(".gitignore"), present(in(".env")) && !managed && !t.owned(".env")); g != nil {
 			if g.content == "" {
 				rm(g.path, false, "")
 			} else {
