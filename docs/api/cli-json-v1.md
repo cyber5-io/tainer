@@ -202,7 +202,7 @@ Each row may also carry `"controlDev": true`: the project is a dashboard checkou
 
 ### `status`
 
-`status` (all projects) and `status <project>` are report commands. `status` exits 1 only when `daemon.reachable` is false, and it still prints the full document. Read `daemon.reachable`, not the exit status; stopped pods and per-project `queryError` do not affect the exit code. Project form:
+`status` (all projects) and `status <project>` are report commands. `status` exits 1 only when `daemon.reachable` is false, and it still prints the full document. Read `daemon.reachable`, not the exit status; stopped pods and per-project `queryError` do not affect the exit code. `status <name>` for a name the registry doesn't know — a just-deleted pod, say — is `project-not-found`; `invalid-arguments` is reserved for bad usage. Project form:
 
 ```json
 {

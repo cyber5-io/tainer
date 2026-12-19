@@ -60,9 +60,10 @@ type TypeSpec struct {
 	// ManagedApp marks types whose app/ is laid down by the app image
 	// itself (WordPress core), not written by the user. For these,
 	// `tainer delete` treats app/, db/ and .env as tainer's at tiers 2
-	// and 3 — and data/ too at tier 3 — whatever the provenance record
-	// says, since a re-registered pod's record can't know the image
-	// materialized them.
+	// and 3 — and data/ too at tier 3 — when the provenance record is
+	// empty (start's backfill on a re-registered pod, which can't know
+	// the image materialized them). A non-empty record is init's own
+	// account of an adopted folder and keeps the last word.
 	ManagedApp bool
 }
 

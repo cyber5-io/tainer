@@ -317,7 +317,11 @@ func cmdStatus() {
 
 	focus := resolveStatusFocus(global, posArgs)
 	if focus.errMsg != "" {
-		must(withCode("invalid-arguments", fmt.Errorf("%s", focus.errMsg)))
+		code := "invalid-arguments"
+		if focus.notFound {
+			code = "project-not-found"
+		}
+		must(withCode(code, fmt.Errorf("%s", focus.errMsg)))
 	}
 
 	if focus.project != "" {
@@ -354,8 +358,9 @@ func cmdStatus() {
 
 // statusFocus encodes the resolved scope of a status invocation.
 type statusFocus struct {
-	project string // non-empty → render project-detail view
-	errMsg  string // non-empty → must() this and bail
+	project  string // non-empty → render project-detail view
+	errMsg   string // non-empty → must() this and bail
+	notFound bool   // the errMsg is a name the registry doesn't know
 }
 
 // resolveStatusFocus applies the cwd-walk / registry / --global rules
@@ -372,7 +377,10 @@ func resolveStatusFocus(global bool, posArgs []string) statusFocus {
 		// the registry lookup AND the project-name validation in one go.
 		// We discard the manifest path; we just need the resolved name.
 		if _, _, err := locateManifest(posArgs); err != nil {
-			return statusFocus{errMsg: err.Error()}
+			// A name the registry doesn't know is project-not-found, per
+			// the JSON contract — a just-deleted pod lands here.
+			_, known := registry.Get(posArgs[0])
+			return statusFocus{errMsg: err.Error(), notFound: !known}
 		}
 		return statusFocus{project: posArgs[0]}
 	}

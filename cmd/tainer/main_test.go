@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -44,5 +45,25 @@ func TestScaffoldHint(t *testing.T) {
 	}
 	if scaffoldHint(manifest.TypeNodeJS) != generic {
 		t.Error("nodejs hint differs from the generic copy")
+	}
+}
+
+// A status asked for a name the registry doesn't know — a just-deleted pod,
+// say — is project-not-found, per the JSON contract; invalid-arguments is
+// for bad usage only.
+func TestStatusFocusSaysNotFoundForAnUnknownName(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Chdir(home)
+
+	got := resolveStatusFocus(false, []string{"ghost"})
+	if got.errMsg == "" || !got.notFound {
+		t.Errorf("unknown name: got %+v, want notFound with a message", got)
+	}
+
+	flags := resolveStatusFocus(true, []string{"ghost"})
+	if flags.errMsg == "" || flags.notFound {
+		t.Errorf("bad usage: got %+v, want a plain invalid-arguments message", flags)
 	}
 }

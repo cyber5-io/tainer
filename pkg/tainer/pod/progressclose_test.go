@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"testing"
 
 	"github.com/cyber5-io/tainer/pkg/tainer/engine"
 	"github.com/cyber5-io/tainer/pkg/tainer/manifest"
-	"testing"
 )
 
 // progressEvent mirrors the document progress.Reporter posts.

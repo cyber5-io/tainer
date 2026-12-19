@@ -156,13 +156,23 @@ func exportFailed(name string, err error) error {
 	}
 }
 
-// deleteExportDeps are the engine touchpoints of a tier-2 export, seamed so
-// tests can drive Delete's orchestration without a live engine.
-var deleteExportDeps = struct {
+// exportDeps are the engine touchpoints of a tier-2 export, seamed so tests
+// can drive Delete's orchestration without a live engine.
+type exportDeps struct {
 	dbRunning func(ctx context.Context, eng *engine.Client, name string) bool
 	start     func(ctx context.Context, eng *engine.Client, opts StartOptions) (*StartResult, error)
 	dump      func(ctx context.Context, eng *engine.Client, name string, m *manifest.Manifest, outPath string) error
-}{dbRunning: dbContainerRunning, start: Start, dump: DBExport}
+	stop      func(ctx context.Context, eng *engine.Client, name string) error
+}
+
+var deleteExportDeps = exportDeps{dbRunning: dbContainerRunning, start: Start, dump: DBExport, stop: Stop}
+
+// exportRetry paces the dumps against a database that is still warming up
+// after Delete started the pod itself. Package vars so tests can shrink them.
+var exportRetry = struct {
+	Window time.Duration
+	Every  time.Duration
+}{Window: 60 * time.Second, Every: 2 * time.Second}
 
 // dbContainerRunning reports whether the pod's database container is up.
 func dbContainerRunning(ctx context.Context, eng *engine.Client, name string) bool {
@@ -178,25 +188,46 @@ func dbContainerRunning(ctx context.Context, eng *engine.Client, name string) bo
 	return false
 }
 
-// ensureDBForExport starts the pod when its database container isn't up: the
-// database only answers while it's running, and a clean on a stopped pod
-// shouldn't ask the user to start it by hand. The delete takes the
-// containers right back down afterwards.
-func ensureDBForExport(ctx context.Context, eng *engine.Client, t *deleteTarget) error {
+// exportBeforeDelete saves the database into data/ before anything is
+// removed. The cheap refusals come first; then a pod whose database isn't
+// up is started — the database only answers while it's running, and a clean
+// on a stopped pod shouldn't ask the user to start what they're deleting.
+// A database tainer just started may still be warming up, so the dump gets
+// a window; if it still fails, the pod is stopped again (best effort) so a
+// refused delete leaves things as it found them.
+func exportBeforeDelete(ctx context.Context, eng *engine.Client, t *deleteTarget) (string, error) {
 	if eng == nil {
-		return errors.New("tainer's background service isn't running")
+		return "", errors.New("tainer's background service isn't running")
 	}
-	if deleteExportDeps.dbRunning(ctx, eng, t.name) {
-		return nil
+	if t.m == nil {
+		return "", fmt.Errorf("%s couldn't be read", manifest.FileName)
 	}
-	if _, err := deleteExportDeps.start(ctx, eng, StartOptions{
-		ManifestPath: filepath.Join(t.dir, manifest.FileName),
-		ProjectDir:   t.dir,
-		Notices:      io.Discard,
-	}); err != nil {
-		return fmt.Errorf("the pod couldn't be started to reach it: %w", err)
+	if !present(SecretsPath(t.name)) {
+		return "", errors.New("the pod's database credentials are missing")
 	}
-	return nil
+	started := false
+	if !deleteExportDeps.dbRunning(ctx, eng, t.name) {
+		if _, err := deleteExportDeps.start(ctx, eng, StartOptions{
+			ManifestPath: filepath.Join(t.dir, manifest.FileName),
+			ProjectDir:   t.dir,
+			Notices:      io.Discard,
+		}); err != nil {
+			return "", fmt.Errorf("the pod couldn't be started to reach it: %w", err)
+		}
+		started = true
+	}
+	out, err := exportForDelete(ctx, eng, t)
+	for deadline := time.Now().Add(exportRetry.Window); err != nil && started && time.Now().Before(deadline) && ctx.Err() == nil; {
+		time.Sleep(exportRetry.Every)
+		out, err = exportForDelete(ctx, eng, t)
+	}
+	if err != nil {
+		if started {
+			_ = deleteExportDeps.stop(ctx, eng, t.name)
+		}
+		return "", err
+	}
+	return out, nil
 }
 
 // preflight refuses tiers 2 and 3 for a pod registered at a folder whose
@@ -261,13 +292,15 @@ func (t *deleteTarget) needsExport(tier DeleteTier) bool {
 	return t.m == nil || t.m.HasDatabase()
 }
 
-// managed reports whether the pod's type lays its own app down (the image
-// materializes app/, the database engine fills db/, init writes .env), so
-// those are tainer's at tiers 2 and 3 whatever the provenance record says.
-// A record can't know what the image put there: a pod forgotten and started
-// again carries an empty record over folders tainer filled all the same.
+// managed reports whether an empty provenance record should be overruled:
+// the pod's type lays its own app down (the image materializes app/, the
+// database engine fills db/, init writes .env), and the record — stamped by
+// start's registry backfill on a pod that was forgotten and started again —
+// says tainer created nothing, which can't be true for such a type. A
+// non-empty record is init's own accurate account of an adopted folder
+// (the user's themes, uploads or .env), and it keeps the last word.
 func (t *deleteTarget) managed() bool {
-	if t.m == nil {
+	if t.m == nil || t.record == nil || len(*t.record) != 0 {
 		return false
 	}
 	spec, ok := manifest.SpecFor(t.m.Project.Type)
@@ -543,10 +576,7 @@ func Delete(ctx context.Context, eng *engine.Client, podName string, tier Delete
 
 	// Export-or-nothing: below this point things get deleted.
 	if t.needsExport(tier) {
-		if err := ensureDBForExport(ctx, eng, t); err != nil {
-			return nil, exportFailed(t.name, err)
-		}
-		out, err := exportForDelete(ctx, eng, t)
+		out, err := exportBeforeDelete(ctx, eng, t)
 		if err != nil {
 			return nil, exportFailed(t.name, err)
 		}

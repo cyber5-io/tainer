@@ -80,7 +80,7 @@ func TestListLoopRefreshesAtOnceThenOnItsInterval(t *testing.T) {
 
 func TestRefreshListDropsRowsTheRegistryForgot(t *testing.T) {
 	record(t)
-	a := &app{ctx: context.Background(), pods: []podInfo{{Name: "x"}, {Name: "y"}}}
+	a := &app{ctx: context.Background(), pods: []podInfo{{Name: "x"}, {Name: "y"}}, listed: []listedProject{{Name: "x"}, {Name: "y"}}}
 
 	a.cli = fakeCLI(t, `echo '{"v":1,"error":{"code":"x","message":"nope"}}'; exit 1`)
 	a.refreshList()
@@ -97,7 +97,7 @@ func TestRefreshListDropsRowsTheRegistryForgot(t *testing.T) {
 
 func TestPruningTheLastRunningPodCalmsTheTray(t *testing.T) {
 	record(t)
-	a := &app{ctx: context.Background(), pods: []podInfo{{Name: "x", Running: true}}, state: stateActive}
+	a := &app{ctx: context.Background(), pods: []podInfo{{Name: "x", Running: true}}, listed: []listedProject{{Name: "x"}}, state: stateActive}
 	a.icons.idle = trayIcon{{1}}
 	a.cli = fakeCLI(t, `echo '{"v":1,"projects":[]}'`)
 	a.refreshList()
@@ -106,5 +106,19 @@ func TestPruningTheLastRunningPodCalmsTheTray(t *testing.T) {
 	a.mu.Unlock()
 	if got != stateIdle {
 		t.Fatalf("state = %v after the only running pod vanished, want idle", got)
+	}
+}
+
+func TestRefreshListLeavesStreamRowsTheListNeverCarried(t *testing.T) {
+	record(t)
+	// `tainer list` hides the pinned control pod; the stream still reports
+	// it, and a refresh must not evict it.
+	a := &app{ctx: context.Background(), pods: []podInfo{{Name: "control", Running: true}, {Name: "blog"}}, listed: []listedProject{{Name: "blog"}}}
+	a.icons.idle = trayIcon{{1}}
+	a.icons.active = trayIcon{{1}}
+	a.cli = fakeCLI(t, `echo '{"v":1,"projects":[{"name":"blog"}]}'`)
+	a.refreshList()
+	if got := a.snapshot().Pods; len(got) != 2 {
+		t.Fatalf("a row the list never carried was evicted, got %+v", got)
 	}
 }
