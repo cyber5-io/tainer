@@ -97,7 +97,7 @@ Example of an error with a document-shaped command:
 | `stop-failed` | Stop failed. |
 | `destroy-failed` | Destroy failed. |
 | `delete-failed` | Delete failed part-way for a reason with no more specific slug. |
-| `export-failed` | `delete --clean`: the database couldn't be exported, so nothing was changed. Start the pod and retry, or use plain `delete` or `--nuke`. |
+| `export-failed` | `delete --clean`: the database couldn't be exported — tainer starts a stopped pod itself first, so this is a real failure. Nothing was changed; retry, or use plain `delete` or `--nuke`. |
 | `unsafe-folder` | `delete --clean` or `--nuke`: the pod's folder is your home or a config directory, so tainer won't remove files from it. Plain `delete` still works. |
 | `flag-conflict` | `delete` was given both `--clean` and `--nuke`. |
 | `use-delete` | `destroy` was given `--clean`, `--nuke` or `--keep-images`; removing files is `tainer delete`. |

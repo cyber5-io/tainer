@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -149,10 +150,53 @@ func exportFailed(name string, err error) error {
 	return &DeleteRefusedError{
 		Code: DeleteCodeExportFailed,
 		Msg: fmt.Sprintf("Nothing was deleted: %s's database couldn't be exported (%v). "+
-			"Start the pod and run tainer delete --clean again to save it to data/ first. "+
+			"Fix that and run tainer delete --clean again to save it to data/ first. "+
 			"Or run tainer delete to keep every file, or tainer delete --nuke to remove everything without an export.", name, err),
 		Err: err,
 	}
+}
+
+// deleteExportDeps are the engine touchpoints of a tier-2 export, seamed so
+// tests can drive Delete's orchestration without a live engine.
+var deleteExportDeps = struct {
+	dbRunning func(ctx context.Context, eng *engine.Client, name string) bool
+	start     func(ctx context.Context, eng *engine.Client, opts StartOptions) (*StartResult, error)
+	dump      func(ctx context.Context, eng *engine.Client, name string, m *manifest.Manifest, outPath string) error
+}{dbRunning: dbContainerRunning, start: Start, dump: DBExport}
+
+// dbContainerRunning reports whether the pod's database container is up.
+func dbContainerRunning(ctx context.Context, eng *engine.Client, name string) bool {
+	p, err := Get(ctx, eng, name)
+	if err != nil || p == nil {
+		return false
+	}
+	for _, c := range p.Containers {
+		if c.Role == RoleDB && c.State == string(StateRunning) {
+			return true
+		}
+	}
+	return false
+}
+
+// ensureDBForExport starts the pod when its database container isn't up: the
+// database only answers while it's running, and a clean on a stopped pod
+// shouldn't ask the user to start it by hand. The delete takes the
+// containers right back down afterwards.
+func ensureDBForExport(ctx context.Context, eng *engine.Client, t *deleteTarget) error {
+	if eng == nil {
+		return errors.New("tainer's background service isn't running")
+	}
+	if deleteExportDeps.dbRunning(ctx, eng, t.name) {
+		return nil
+	}
+	if _, err := deleteExportDeps.start(ctx, eng, StartOptions{
+		ManifestPath: filepath.Join(t.dir, manifest.FileName),
+		ProjectDir:   t.dir,
+		Notices:      io.Discard,
+	}); err != nil {
+		return fmt.Errorf("the pod couldn't be started to reach it: %w", err)
+	}
+	return nil
 }
 
 // preflight refuses tiers 2 and 3 for a pod registered at a folder whose
@@ -499,6 +543,9 @@ func Delete(ctx context.Context, eng *engine.Client, podName string, tier Delete
 
 	// Export-or-nothing: below this point things get deleted.
 	if t.needsExport(tier) {
+		if err := ensureDBForExport(ctx, eng, t); err != nil {
+			return nil, exportFailed(t.name, err)
+		}
 		out, err := exportForDelete(ctx, eng, t)
 		if err != nil {
 			return nil, exportFailed(t.name, err)
@@ -629,7 +676,7 @@ func exportForDelete(ctx context.Context, eng *engine.Client, t *deleteTarget) (
 	out := filepath.Join(data, fmt.Sprintf("%s-%s.sql", t.name, time.Now().UTC().Format("2006-01-02T15-04-05Z")))
 	ctx, cancel := context.WithTimeout(ctx, exportTimeout)
 	defer cancel()
-	if err := DBExport(ctx, eng, t.name, t.m, out); err != nil {
+	if err := deleteExportDeps.dump(ctx, eng, t.name, t.m, out); err != nil {
 		return "", err
 	}
 	return out, nil
