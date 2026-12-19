@@ -64,7 +64,15 @@ final class StackState {
     }
 
     func applyList(_ projects: [ListedProject]) {
+        // A pod the registry listed before and no longer does is deleted:
+        // drop its stream row too, or it haunts the menu until the app
+        // restarts. A row the list never carried (the pinned control pod,
+        // which `tainer list` hides) is left alone.
+        let known = Set(projects.map(\.name))
+        let before = Set(listed.map(\.name))
         listed = projects
+        pods.removeAll { before.contains($0.name) && !known.contains($0.name) }
+        refreshBar()
     }
 
     var pageCount: Int { max(1, (allPods.count + Self.pageSize - 1) / Self.pageSize) }

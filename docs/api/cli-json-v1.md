@@ -98,7 +98,7 @@ Example of an error with a document-shaped command:
 | `stop-failed` | Stop failed. |
 | `destroy-failed` | Destroy failed. |
 | `delete-failed` | Delete failed part-way for a reason with no more specific slug. |
-| `export-failed` | `delete --clean`: the database couldn't be exported, so nothing was changed. Start the pod and retry, or use plain `delete` or `--nuke`. |
+| `export-failed` | `delete --clean`: the database couldn't be exported — tainer starts a stopped pod itself first, so this is a real failure. Nothing was changed; retry, or use plain `delete` or `--nuke`. |
 | `unsafe-folder` | `init` (the `--dir` folder, or the working directory) and `delete --clean` or `--nuke` refuse your home folder, or any folder that is, sits inside, or holds tainer's own files (its settings folder and `~/.cyberstack`). `settings set default-dir` refuses the same folders, except your home folder itself, which is fine as the default. Plain `delete` still works. |
 | `flag-conflict` | `delete` was given both `--clean` and `--nuke`. |
 | `use-delete` | `destroy` was given `--clean`, `--nuke` or `--keep-images`; removing files is `tainer delete`. |
@@ -208,7 +208,7 @@ Each row may also carry `"controlDev": true`: the project is a dashboard checkou
 
 ### `status`
 
-`status` (all projects) and `status <project>` are report commands. `status` exits 1 only when `daemon.reachable` is false, and it still prints the full document. Read `daemon.reachable`, not the exit status; stopped pods and per-project `queryError` do not affect the exit code. Project form:
+`status` (all projects) and `status <project>` are report commands. `status` exits 1 only when `daemon.reachable` is false, and it still prints the full document. Read `daemon.reachable`, not the exit status; stopped pods and per-project `queryError` do not affect the exit code. `status <name>` for a name the registry doesn't know — a just-deleted pod, say — is `project-not-found`; `invalid-arguments` is reserved for bad usage. Project form:
 
 ```json
 {

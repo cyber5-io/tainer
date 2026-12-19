@@ -10,9 +10,12 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyber5-io/tainer/pkg/tainer/config"
 	"github.com/cyber5-io/tainer/pkg/tainer/controldev"
+	"github.com/cyber5-io/tainer/pkg/tainer/engine"
+	"github.com/cyber5-io/tainer/pkg/tainer/manifest"
 	"github.com/cyber5-io/tainer/pkg/tainer/registry"
 )
 
@@ -302,11 +305,206 @@ func TestCleanWithoutDumpChangesNothing(t *testing.T) {
 		t.Errorf("a refused delete returned a report: %+v", rep)
 	}
 	assertRefused(t, err, DeleteCodeExportFailed)
-	for _, want := range []string{"start the pod and run tainer delete --clean again", "tainer delete --nuke"} {
+	for _, want := range []string{"run tainer delete --clean again", "tainer delete --nuke"} {
 		if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(want)) {
 			t.Errorf("message lacks %q: %s", want, err)
 		}
 	}
+	assertUntouched(t, f, before)
+}
+
+// deadEngine is a real client pointed at a socket that isn't there: every
+// engine call errors cleanly, and the seams below stand in for the ones a
+// tier-2 export needs.
+func deadEngine(t *testing.T) *engine.Client {
+	t.Helper()
+	t.Setenv("DOCKER_HOST", "unix:///nonexistent-tainer-test.sock")
+	eng, err := engine.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return eng
+}
+
+func seamExportDeps(t *testing.T) *exportDeps {
+	t.Helper()
+	restore := deleteExportDeps
+	retry := exportRetry
+	t.Cleanup(func() { deleteExportDeps = restore; exportRetry = retry })
+	exportRetry.Window = 50 * time.Millisecond
+	exportRetry.Every = time.Millisecond
+	deleteExportDeps.stop = func(context.Context, *engine.Client, string) error { return nil }
+	return &deleteExportDeps
+}
+
+// A clean on a stopped pod starts it first: the database only answers while
+// it's up. The delete then takes the containers right back down.
+func TestCleanStartsAStoppedPodForItsExport(t *testing.T) {
+	created := []string{"tainer.yaml", "app/", "data/", "db/", ".env"}
+	f := newDelFixture(t, delManifestDB, fullTree(), &created)
+	eng := deadEngine(t)
+	deps := seamExportDeps(t)
+	started := false
+	deps.dbRunning = func(context.Context, *engine.Client, string) bool { return false }
+	deps.start = func(_ context.Context, _ *engine.Client, opts StartOptions) (*StartResult, error) {
+		started = true
+		if opts.ProjectDir != f.dir {
+			t.Errorf("start dir = %q, want %q", opts.ProjectDir, f.dir)
+		}
+		return &StartResult{}, nil
+	}
+	deps.dump = func(_ context.Context, _ *engine.Client, _ string, _ *manifest.Manifest, outPath string) error {
+		return os.WriteFile(outPath, []byte("-- dump\n"), 0o644)
+	}
+
+	rep, err := Delete(context.Background(), eng, f.name, TierClean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !started {
+		t.Error("a stopped pod was not started for its export")
+	}
+	if rep.Export == "" || !exists(rep.Export) {
+		t.Errorf("export missing: %q", rep.Export)
+	}
+	if filepath.Dir(rep.Export) != f.p("data") {
+		t.Errorf("export landed in %s, not data/", rep.Export)
+	}
+	for _, rel := range []string{"tainer.yaml", "app", "db", ".env"} {
+		if exists(f.p(rel)) {
+			t.Errorf("%s survived --clean", rel)
+		}
+	}
+}
+
+// A pod whose database is already up is exported as it stands — no restart.
+func TestCleanLeavesARunningPodAloneBeforeItsExport(t *testing.T) {
+	created := []string{"tainer.yaml", "app/", "data/", "db/", ".env"}
+	f := newDelFixture(t, delManifestDB, fullTree(), &created)
+	eng := deadEngine(t)
+	deps := seamExportDeps(t)
+	deps.dbRunning = func(context.Context, *engine.Client, string) bool { return true }
+	deps.start = func(context.Context, *engine.Client, StartOptions) (*StartResult, error) {
+		t.Error("a running pod was restarted for its export")
+		return nil, nil
+	}
+	deps.dump = func(_ context.Context, _ *engine.Client, _ string, _ *manifest.Manifest, outPath string) error {
+		return os.WriteFile(outPath, []byte("-- dump\n"), 0o644)
+	}
+
+	if _, err := Delete(context.Background(), eng, f.name, TierClean); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A database tainer just started may still be warming up: the dump gets a
+// window to come good before the delete gives up.
+func TestCleanRetriesTheDumpWhileAStartedDatabaseWarmsUp(t *testing.T) {
+	created := []string{"tainer.yaml", "app/", "data/", "db/", ".env"}
+	f := newDelFixture(t, delManifestDB, fullTree(), &created)
+	eng := deadEngine(t)
+	deps := seamExportDeps(t)
+	deps.dbRunning = func(context.Context, *engine.Client, string) bool { return false }
+	deps.start = func(context.Context, *engine.Client, StartOptions) (*StartResult, error) {
+		return &StartResult{}, nil
+	}
+	dumps := 0
+	deps.dump = func(_ context.Context, _ *engine.Client, _ string, _ *manifest.Manifest, outPath string) error {
+		dumps++
+		if dumps < 3 {
+			return errors.New("connection refused")
+		}
+		return os.WriteFile(outPath, []byte("-- dump\n"), 0o644)
+	}
+
+	rep, err := Delete(context.Background(), eng, f.name, TierClean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dumps != 3 {
+		t.Errorf("dump ran %d times, want 3", dumps)
+	}
+	if rep.Export == "" || !exists(rep.Export) {
+		t.Errorf("export missing: %q", rep.Export)
+	}
+}
+
+// When the dump never comes good, the pod tainer started is stopped again:
+// a refused delete leaves things as it found them.
+func TestCleanStopsThePodItStartedWhenTheDumpStillFails(t *testing.T) {
+	created := []string{"tainer.yaml", "app/", "data/", "db/", ".env"}
+	f := newDelFixture(t, delManifestDB, fullTree(), &created)
+	before := snapshot(t, f.dir)
+	eng := deadEngine(t)
+	deps := seamExportDeps(t)
+	deps.dbRunning = func(context.Context, *engine.Client, string) bool { return false }
+	deps.start = func(context.Context, *engine.Client, StartOptions) (*StartResult, error) {
+		return &StartResult{}, nil
+	}
+	deps.dump = func(context.Context, *engine.Client, string, *manifest.Manifest, string) error {
+		return errors.New("connection refused")
+	}
+	stopped := 0
+	deps.stop = func(_ context.Context, _ *engine.Client, name string) error {
+		stopped++
+		if name != f.name {
+			t.Errorf("stopped %q, want %q", name, f.name)
+		}
+		return nil
+	}
+
+	rep, err := Delete(context.Background(), eng, f.name, TierClean)
+	if rep != nil {
+		t.Errorf("a refused delete returned a report: %+v", rep)
+	}
+	assertRefused(t, err, DeleteCodeExportFailed)
+	if stopped != 1 {
+		t.Errorf("the started pod was stopped %d times, want 1", stopped)
+	}
+	assertUntouched(t, f, before)
+}
+
+// A pod that was already running stays running when its dump fails — tainer
+// only takes down what it brought up.
+func TestCleanLeavesARunningPodUpWhenTheDumpFails(t *testing.T) {
+	created := []string{"tainer.yaml", "app/", "data/", "db/", ".env"}
+	f := newDelFixture(t, delManifestDB, fullTree(), &created)
+	eng := deadEngine(t)
+	deps := seamExportDeps(t)
+	deps.dbRunning = func(context.Context, *engine.Client, string) bool { return true }
+	deps.dump = func(context.Context, *engine.Client, string, *manifest.Manifest, string) error {
+		return errors.New("dump exited 2")
+	}
+	deps.stop = func(context.Context, *engine.Client, string) error {
+		t.Error("a pod tainer didn't start was stopped")
+		return nil
+	}
+
+	_, err := Delete(context.Background(), eng, f.name, TierClean)
+	assertRefused(t, err, DeleteCodeExportFailed)
+}
+
+// When the pod can't be started, nothing at all changes.
+func TestCleanThatCannotStartThePodChangesNothing(t *testing.T) {
+	created := []string{"tainer.yaml", "app/", "data/", "db/", ".env"}
+	f := newDelFixture(t, delManifestDB, fullTree(), &created)
+	before := snapshot(t, f.dir)
+	eng := deadEngine(t)
+	deps := seamExportDeps(t)
+	deps.dbRunning = func(context.Context, *engine.Client, string) bool { return false }
+	deps.start = func(context.Context, *engine.Client, StartOptions) (*StartResult, error) {
+		return nil, errors.New("image missing")
+	}
+	deps.dump = func(context.Context, *engine.Client, string, *manifest.Manifest, string) error {
+		t.Error("dump ran after a failed start")
+		return nil
+	}
+
+	rep, err := Delete(context.Background(), eng, f.name, TierClean)
+	if rep != nil {
+		t.Errorf("a refused delete returned a report: %+v", rep)
+	}
+	assertRefused(t, err, DeleteCodeExportFailed)
 	assertUntouched(t, f, before)
 }
 
@@ -346,6 +544,98 @@ func TestNukeRespectsProvenance(t *testing.T) {
 	}
 	if exists(SecretsPath(f.name)) {
 		t.Error("secrets survived --nuke")
+	}
+}
+
+// A managed type (WordPress) lays its own app down: the image materializes
+// app/, the database engine fills db/, and init writes .env. They are
+// tainer's at tiers 2 and 3 even when the provenance record says tainer
+// created nothing — the record a start backfill leaves on a pod that was
+// forgotten and started again.
+func TestCleanOnManagedTypeIgnoresEmptyRecord(t *testing.T) {
+	created := []string{}
+	f := newDelFixture(t, delManifestDB, append(fullTree(), "app/.env"), &created)
+
+	remove, keep, err := DeletePlan(f.name, TierClean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"app", "db", ".env"} {
+		if _, ok := itemFor(remove, f.p(rel)); !ok {
+			t.Errorf("%s not planned for removal on a managed type with an empty record", rel)
+		}
+	}
+	if _, ok := itemFor(keep, f.p("data")); !ok {
+		t.Error("data/ not kept at --clean")
+	}
+	if _, ok := itemFor(remove, f.p(".git")); ok {
+		t.Error(".git/ planned for removal — it stays the user's whatever the type")
+	}
+}
+
+func TestNukeOnManagedTypeIgnoresEmptyRecord(t *testing.T) {
+	created := []string{}
+	f := newDelFixture(t, delManifestDB, fullTree(), &created)
+
+	if _, err := Delete(context.Background(), nil, f.name, TierNuke); err != nil {
+		t.Fatal(err)
+	}
+	assertForgotten(t, f.name, f.dir)
+	for _, rel := range append([]string{"tainer.yaml", "app", "db", ".env", "data"}, scaffolding...) {
+		if exists(f.p(rel)) {
+			t.Errorf("%s survived --nuke on a managed type with an empty record", rel)
+		}
+	}
+	for _, rel := range []string{"notes.txt", "stray/keep.txt", ".git/keep.txt"} {
+		if !exists(f.p(rel)) {
+			t.Errorf("%s was removed", rel)
+		}
+	}
+}
+
+// init on an existing WordPress folder records exactly what it created, and
+// that record keeps the last word: the user's own app/, .env and db/ stay at
+// --clean and --nuke even on a managed type.
+func TestManagedTypeRespectsInitsAdoptionRecord(t *testing.T) {
+	created := []string{"tainer.yaml", "data/"}
+	f := newDelFixture(t, delManifestDB, fullTree(), &created)
+
+	if _, err := Delete(context.Background(), nil, f.name, TierNuke); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"app/keep.txt", "db/keep.txt", ".env"} {
+		if !exists(f.p(rel)) {
+			t.Errorf("%s was removed despite init's adoption record", rel)
+		}
+	}
+	for _, rel := range []string{"tainer.yaml", "data"} {
+		if exists(f.p(rel)) {
+			t.Errorf("recorded %s survived --nuke", rel)
+		}
+	}
+}
+
+// A source type (nodejs) with an empty record is an adopted project: the
+// user's app/, .env and db/ stay at --clean, exactly as the record says.
+func TestCleanOnSourceTypeKeepsEmptyRecordFiles(t *testing.T) {
+	created := []string{}
+	f := newDelFixture(t, delManifestNoDB, fullTree(), &created)
+
+	rep, err := Delete(context.Background(), nil, f.name, TierClean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertForgotten(t, f.name, f.dir)
+	for _, rel := range []string{"app/keep.txt", "db/keep.txt", ".env", "data/keep.txt"} {
+		if !exists(f.p(rel)) {
+			t.Errorf("%s was removed from an adopted project", rel)
+		}
+	}
+	if exists(f.p("tainer.yaml")) {
+		t.Error("tainer.yaml survived --clean")
+	}
+	if _, ok := itemFor(rep.Kept, f.p("app")); !ok {
+		t.Error("app/ not reported as kept")
 	}
 }
 

@@ -54,22 +54,28 @@ func (a *app) refreshList() {
 		return
 	}
 	a.mu.Lock()
+	before := make(map[string]bool, len(a.listed))
+	for _, p := range a.listed {
+		before[p.Name] = true
+	}
 	a.listed = projects
-	a.prunePods(projects)
+	a.prunePods(before, projects)
 	a.mu.Unlock()
 	onStateChanged()
 }
 
-// prunePods drops stream rows whose pod the registry no longer lists, so
-// a deleted pod leaves the menu. Caller holds a.mu.
-func (a *app) prunePods(listed []listedProject) {
+// prunePods drops stream rows whose pod the registry listed before and no
+// longer does, so a deleted pod leaves the menu. A row the list never
+// carried (the pinned control pod, which `tainer list` hides) stays.
+// Caller holds a.mu; before is the previous list's names.
+func (a *app) prunePods(before map[string]bool, listed []listedProject) {
 	known := make(map[string]bool, len(listed))
 	for _, p := range listed {
 		known[p.Name] = true
 	}
 	kept := a.pods[:0]
 	for _, p := range a.pods {
-		if known[p.Name] {
+		if known[p.Name] || !before[p.Name] {
 			kept = append(kept, p)
 		}
 	}

@@ -81,7 +81,7 @@ private func makeRunner(_ runner: FakeRunner, state: StackState = StackState(), 
     let state = StackState()
     let fake = FakeRunner([.stream(lines: [report], status: 1)])
     await makeRunner(fake, state: state, sink: sink).run(.doctor, pod: nil)
-    #expect(sink.posted == ["doctor: the dns check failed — resolver missing"])
+    #expect(sink.posted == ["Doctor found a problem with dns: resolver missing"])
     #expect(state.doctor == .finished(.failing(check: "dns", detail: "resolver missing")))
 }
 
@@ -101,7 +101,7 @@ private func makeRunner(_ runner: FakeRunner, state: StackState = StackState(), 
     await makeRunner(fake, state: state, sink: sink).run(.doctor, pod: nil)
     #expect(fake.arguments == [["doctor", "--fix", "--json"]])
     #expect(state.busy.isEmpty)
-    #expect(sink.posted == ["doctor: port 80 is in use"])
+    #expect(sink.posted == ["Doctor couldn't run: port 80 is in use"])
 }
 
 /// Blocks any spawn whose argv mentions `blockedArg` until cancelled; everything else succeeds at once.
@@ -171,7 +171,7 @@ final class PerArgRunner: ProcessRunner, @unchecked Sendable {
     let sink = FakeSink()
     let fake = FakeRunner([.stream(lines: ["Usage: tainer doctor"], status: 1)])
     await makeRunner(fake, sink: sink).run(.doctor, pod: nil)
-    #expect(sink.posted == ["doctor: tainer exited with status 1"])
+    #expect(sink.posted == ["Doctor couldn't run: tainer hit a snag (code 1) — Doctor has the details"])
 }
 
 @MainActor
@@ -235,7 +235,7 @@ final class PerArgRunner: ProcessRunner, @unchecked Sendable {
     let sink = FakeSink()
     await makeRunner(FakeRunner([]), state: state, sink: sink, cli: nil).run(.doctor, pod: nil)
     #expect(state.doctor == .finished(.couldNotRun))
-    #expect(sink.posted == ["doctor: tainer was not found"])
+    #expect(sink.posted == ["Doctor couldn't run: tainer was not found"])
 }
 
 @Test func doctorRowCopy() {
@@ -246,7 +246,7 @@ final class PerArgRunner: ProcessRunner, @unchecked Sendable {
     #expect(DoctorRowModel(run: .finished(.fixed(3))).title == "Fixed: 3 issues")
     #expect(DoctorRowModel(run: .finished(.failing(check: "dns", detail: ""))).title == "Needs attention: dns")
     #expect(DoctorRowModel(run: .finished(.fixed(1))).enabled)
-    #expect(DoctorCopy.failureBanner(check: "tls", detail: "") == "doctor: the tls check failed")
+    #expect(DoctorCopy.failureBanner(check: "tls", detail: "") == "Doctor found a problem with tls")
 }
 
 // MARK: - Open existing project (tain-102)
@@ -380,7 +380,7 @@ final class StuckSink: NotificationSink, @unchecked Sendable {
 @Test func firstErrorLineFallbacks() {
     #expect(ActionRunner.firstErrorLine(stderr: "\n  tainer: port 80 is in use\n", stdout: [], status: 1) == "port 80 is in use")
     #expect(ActionRunner.firstErrorLine(stderr: "", stdout: ["starting shop...", "pod failed to start", ""], status: 1) == "pod failed to start")
-    #expect(ActionRunner.firstErrorLine(stderr: "", stdout: [], status: 2) == "tainer exited with status 2")
+    #expect(ActionRunner.firstErrorLine(stderr: "", stdout: [], status: 2) == "tainer hit a snag (code 2) — Doctor has the details")
 }
 
 // MARK: - Review round: pretty-printed doctor report, start notices
@@ -411,7 +411,7 @@ private func goldenDoctorLines(healthy: Bool) throws -> [String] {
     let sink = FakeSink()
     await makeRunner(FakeRunner([.stream(lines: lines, status: 1)]), state: state, sink: sink).run(.doctor, pod: nil)
     #expect(state.doctor == .finished(.failing(check: "pods", detail: "blog down")))
-    #expect(sink.posted == ["doctor: the pods check failed — blog down"])
+    #expect(sink.posted == ["Doctor found a problem with pods: blog down"])
 }
 
 @MainActor

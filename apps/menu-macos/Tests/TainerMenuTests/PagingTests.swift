@@ -57,6 +57,32 @@ private func names(_ n: Int, prefix: String = "p") -> [String] {
     #expect(s.allPods.map(\.name) == ["a"])
 }
 
+@MainActor @Test func refreshedListDropsStreamPodsTheRegistryForgot() {
+    let s = StackState()
+    s.apply(.event(.hello(engine: healthy, pods: [pod("gone", .running), pod("kept", .running)])))
+    s.applyList(listed(["gone", "kept"]))
+    s.applyList(listed(["kept"]))
+    #expect(s.allPods.map(\.name) == ["kept"])
+}
+
+@MainActor @Test func aStreamPodTheListNeverCarriedStays() {
+    // `tainer list` hides the pinned control pod; the stream still reports
+    // it, and a list refresh must not evict it.
+    let s = StackState()
+    s.apply(.event(.hello(engine: healthy, pods: [pod("control", .running), pod("blog", .running)])))
+    s.applyList(listed(["blog"]))
+    #expect(s.allPods.map(\.name).contains("control"))
+}
+
+@MainActor @Test func pruningARunningPodRefreshesTheBar() {
+    let s = StackState()
+    s.apply(.event(.hello(engine: healthy, pods: [pod("gone", .running)])))
+    s.applyList(listed(["gone"]))
+    s.applyList(listed([]))
+    #expect(s.allPods.isEmpty)
+    #expect(s.engine == .idle)
+}
+
 @MainActor @Test func runningPodsAreFirstThenStoppedAlphabetical() {
     let s = StackState()
     s.applyList(listed(["m", "a", "z"]))

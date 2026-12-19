@@ -76,8 +76,8 @@ private struct Harness {
     h.client.start()
     await settle { h.clock.pendingBackoff != nil }
     #expect(h.state.engine == .recovering)
-    #expect(h.state.hint == "update tainer")
-    #expect(h.state.statusLine.counts == "update tainer")
+    #expect(h.state.hint == "Update tainer to keep going")
+    #expect(h.state.statusLine.counts == "Update tainer to keep going")
 
     // Keep failing: must never leave recovering early, never tight-spin.
     h.clock.advance(by: 59)
@@ -87,7 +87,7 @@ private struct Harness {
 
     h.clock.advance(by: 1)
     await settle { h.state.engine == .unreachable }
-    #expect(h.state.hint == "update tainer")
+    #expect(h.state.hint == "Update tainer to keep going")
     h.client.stop()
 }
 
