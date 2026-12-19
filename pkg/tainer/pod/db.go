@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/cyber5-io/tainer/pkg/tainer/engine"
 	"github.com/cyber5-io/tainer/pkg/tainer/manifest"
@@ -36,7 +37,9 @@ func DBExport(ctx context.Context, eng *engine.Client, podName string, m *manife
 		return stopped(err)
 	}
 	if res.ExitCode != 0 {
-		return stopped(fmt.Errorf("dump exited %d: %s", res.ExitCode, res.Stderr))
+		// Trimmed: this line travels into the dashboard's refusal banner,
+		// and a trailing newline would cut the cause out of it.
+		return stopped(fmt.Errorf("dump exited %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr))))
 	}
 	if err := os.WriteFile(outPath, res.Stdout, 0644); err != nil {
 		return stopped(err)

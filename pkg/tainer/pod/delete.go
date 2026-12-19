@@ -218,12 +218,19 @@ func exportBeforeDelete(ctx context.Context, eng *engine.Client, t *deleteTarget
 	}
 	out, err := exportForDelete(ctx, eng, t)
 	for deadline := time.Now().Add(exportRetry.Window); err != nil && started && time.Now().Before(deadline) && ctx.Err() == nil; {
-		time.Sleep(exportRetry.Every)
+		select {
+		case <-ctx.Done():
+		case <-time.After(exportRetry.Every):
+		}
 		out, err = exportForDelete(ctx, eng, t)
 	}
 	if err != nil {
 		if started {
-			_ = deleteExportDeps.stop(ctx, eng, t.name)
+			// The stop gets its own lease: the ctx may be the very timeout
+			// that killed the export, and the pod must not stay running.
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			_ = deleteExportDeps.stop(stopCtx, eng, t.name)
+			cancel()
 		}
 		return "", err
 	}
