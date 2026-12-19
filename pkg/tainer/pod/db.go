@@ -21,18 +21,25 @@ func DBExport(ctx context.Context, eng *engine.Client, podName string, m *manife
 	if err != nil {
 		return fmt.Errorf("load secrets for %s: %w", podName, err)
 	}
-	report := progress.Reporter(ctx, "db-export", podName)
+	// The reporter outlives a cancelled ctx: the closing event must land
+	// even when the export died of a timeout, or the dashboard's bar runs
+	// forever.
+	report := progress.Reporter(context.WithoutCancel(ctx), "db-export", podName)
 	report("dump", "dumping database", -1, false)
+	stopped := func(err error) error {
+		report("dump", "the export stopped", 100, true)
+		return err
+	}
 	cmd := dumpCmd(m, secrets)
 	res, err := eng.Exec(ctx, ContainerName(podName, RoleDB), cmd)
 	if err != nil {
-		return err
+		return stopped(err)
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("dump exited %d: %s", res.ExitCode, res.Stderr)
+		return stopped(fmt.Errorf("dump exited %d: %s", res.ExitCode, res.Stderr))
 	}
 	if err := os.WriteFile(outPath, res.Stdout, 0644); err != nil {
-		return err
+		return stopped(err)
 	}
 	report("dump", "database exported", 100, true)
 	return nil

@@ -194,6 +194,18 @@ func Start(ctx context.Context, eng *engine.Client, opts StartOptions) (*StartRe
 		return nil, err
 	}
 
+	// Progress opens here — before the first slow step, so watchers see life
+	// from the first moment — and always closes, or a bar runs forever. The
+	// reporter outlives a cancelled ctx for the same reason.
+	report := progress.Reporter(context.WithoutCancel(ctx), "start", m.Project.Name)
+	report("start", "getting things ready", -1, false)
+	finished := false
+	defer func() {
+		if !finished {
+			report("start", "stopped short", 100, true)
+		}
+	}()
+
 	podID, err := AllocatePodID(m.Project.Name)
 	if err != nil {
 		return nil, fmt.Errorf("pod start: allocate pod id: %w", err)
@@ -236,7 +248,6 @@ func Start(ctx context.Context, eng *engine.Client, opts StartOptions) (*StartRe
 	// contacts the registry on every pull, so it fails offline even when the
 	// image is present. Only missing images are pulled; `tainer update` is
 	// how newer ones arrive.
-	report := progress.Reporter(ctx, "start", m.Project.Name)
 	var refs []string
 	for _, role := range RolesForPod(m) {
 		refs = append(refs, ImageRefIn(m, role, opts.ProjectDir))
@@ -365,6 +376,7 @@ func Start(ctx context.Context, eng *engine.Client, opts StartOptions) (*StartRe
 		return nil, err
 	}
 
+	finished = true
 	report("start", "up and running", 100, true)
 	res := makeStartResult(m, podID)
 	res.AlreadyRunning = !anyWork
