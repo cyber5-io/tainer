@@ -57,6 +57,13 @@ private func names(_ n: Int, prefix: String = "p") -> [String] {
     #expect(s.allPods.map(\.name) == ["a"])
 }
 
+@MainActor @Test func refreshedListDropsStreamPodsTheRegistryForgot() {
+    let s = StackState()
+    s.apply(.event(.hello(engine: healthy, pods: [pod("gone", .running), pod("kept", .running)])))
+    s.applyList(listed(["kept"]))
+    #expect(s.allPods.map(\.name) == ["kept"])
+}
+
 @MainActor @Test func runningPodsAreFirstThenStoppedAlphabetical() {
     let s = StackState()
     s.applyList(listed(["m", "a", "z"]))

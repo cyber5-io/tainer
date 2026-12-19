@@ -65,6 +65,10 @@ final class StackState {
 
     func applyList(_ projects: [ListedProject]) {
         listed = projects
+        // A pod the registry no longer lists is deleted: drop its stream row
+        // too, or it haunts the menu until the app restarts.
+        let known = Set(projects.map(\.name))
+        pods.removeAll { !known.contains($0.name) }
     }
 
     var pageCount: Int { max(1, (allPods.count + Self.pageSize - 1) / Self.pageSize) }
