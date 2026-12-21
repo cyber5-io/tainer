@@ -150,3 +150,24 @@ func TestHoldingPage(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateCaddyfileV2_StreamsSurviveReloads(t *testing.T) {
+	// Every pod start/stop rewrites this config and reloads caddy. Without a
+	// stream_close_delay, caddy drops proxied websockets and SSE streams at
+	// each reload — a dashboard's watch stream, and in dev Vite's HMR socket,
+	// whose loss makes the page reload itself mid-interaction.
+	pods := []PodEndpoint{
+		{
+			Pod:    "mywp",
+			Domain: "mywp.tainer.me",
+			WebIP:  "10.42.7.4",
+			HTTPServices: []HTTPService{
+				{Role: "mail", Port: 8025, IP: "10.42.7.5"},
+			},
+		},
+	}
+	out := GenerateCaddyfileV2(pods, "/c.crt", "/c.key")
+	if got := strings.Count(out, "stream_close_delay 12h"); got != 2 {
+		t.Errorf("want stream_close_delay 12h in the web and extra-port proxies (2), got %d:\n%s", got, out)
+	}
+}

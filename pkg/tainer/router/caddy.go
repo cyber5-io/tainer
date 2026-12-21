@@ -111,6 +111,9 @@ func GenerateCaddyfileV2(pods []PodEndpoint, certPath, keyPath string) string {
 		b.WriteString("\t\theader_up X-Forwarded-Proto https\n")
 		b.WriteString("\t\tlb_try_duration 30s\n")
 		b.WriteString("\t\tlb_try_interval 500ms\n")
+		// Keep websockets and SSE open across the config reload every pod
+		// start/stop triggers; without it caddy cuts them at each reload.
+		b.WriteString("\t\tstream_close_delay 12h\n")
 		b.WriteString("\t}\n")
 		if p.Domain == ControlDomain {
 			control = true
@@ -122,7 +125,9 @@ func GenerateCaddyfileV2(pods []PodEndpoint, certPath, keyPath string) string {
 		for _, h := range p.HTTPServices {
 			b.WriteString(fmt.Sprintf("%s:%d {\n", p.Domain, h.Port))
 			b.WriteString(fmt.Sprintf("\ttls %s %s\n", certPath, keyPath))
-			b.WriteString(fmt.Sprintf("\treverse_proxy %s:%d\n", h.IP, h.Port))
+			b.WriteString(fmt.Sprintf("\treverse_proxy %s:%d {\n", h.IP, h.Port))
+			b.WriteString("\t\tstream_close_delay 12h\n")
+			b.WriteString("\t}\n")
 			b.WriteString("}\n\n")
 		}
 	}
