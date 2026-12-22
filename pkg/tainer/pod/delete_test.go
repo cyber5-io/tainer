@@ -3,12 +3,18 @@ package pod
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -980,5 +986,92 @@ func TestNukeReportsWhatIsStillInTheFolder(t *testing.T) {
 	}
 	if len(before) == 0 {
 		t.Fatal("fixture empty")
+	}
+}
+
+// newDelFakeEngine serves handler on a unix socket and returns a Client
+// dialing it, so a test can watch the engine calls a delete makes.
+func newDelFakeEngine(t *testing.T, handler http.Handler) *engine.Client {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "eng")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "e.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: handler}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	t.Setenv("DOCKER_HOST", "unix://"+sock)
+	eng, err := engine.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+	return eng
+}
+
+// A delete takes running containers down gently before removing them: a
+// straight force-remove kills a database engine mid-write, and at tier 1
+// the db/ it was writing stays in the user's folder.
+func TestDeleteStopsRunningContainersBeforeRemoving(t *testing.T) {
+	var mu sync.Mutex
+	var calls []string
+	state := map[string]string{"blog-app": "running", "blog-db": "running", "blog-web": "exited"}
+	roles := map[string]string{"blog-app": "app", "blog-db": "db", "blog-web": "web"}
+	eng := newDelFakeEngine(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/json"):
+			type c struct {
+				Names  []string          `json:"Names"`
+				Labels map[string]string `json:"Labels"`
+				State  string            `json:"State"`
+			}
+			out := []c{}
+			for name, st := range state {
+				out = append(out, c{
+					Names:  []string{"/" + name},
+					Labels: map[string]string{LabelPod: "blog", LabelRole: roles[name]},
+					State:  st,
+				})
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(out)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
+			name := path.Base(path.Dir(r.URL.Path))
+			calls = append(calls, "stop "+name)
+			state[name] = "exited"
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete:
+			name := path.Base(r.URL.Path)
+			calls = append(calls, "rm "+name)
+			delete(state, name)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, "not here", http.StatusNotFound)
+		}
+	}))
+
+	removeContainers(context.Background(), eng, "blog", func(string, ...any) {})
+
+	mu.Lock()
+	defer mu.Unlock()
+	idx := func(s string) int { return slices.Index(calls, s) }
+	for _, name := range []string{"blog-app", "blog-db"} {
+		if i, j := idx("stop "+name), idx("rm "+name); i == -1 || j == -1 || i > j {
+			t.Errorf("%s: want a graceful stop before its removal, calls = %v", name, calls)
+		}
+	}
+	if idx("stop blog-web") != -1 {
+		t.Errorf("blog-web was already stopped and got stopped again, calls = %v", calls)
+	}
+	if idx("rm blog-web") == -1 {
+		t.Errorf("blog-web wasn't removed, calls = %v", calls)
 	}
 }

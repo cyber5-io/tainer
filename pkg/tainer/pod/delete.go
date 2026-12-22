@@ -691,8 +691,9 @@ func exportForDelete(ctx context.Context, eng *engine.Client, t *deleteTarget) (
 	return out, nil
 }
 
-// removeContainers force-removes every container labelled for the pod and
-// rebuilds the router so its site block goes. Best-effort: failures warn.
+// removeContainers stops each running container gracefully, force-removes
+// every container labelled for the pod and rebuilds the router so its site
+// block goes. Best-effort: failures warn.
 func removeContainers(ctx context.Context, eng *engine.Client, podName string, warn func(string, ...any)) {
 	if eng == nil {
 		warn("The pod's containers weren't removed: tainer's background service isn't running. tainer doctor --fix clears them later.")
@@ -705,6 +706,13 @@ func removeContainers(ctx context.Context, eng *engine.Client, podName string, w
 	}
 	if p != nil {
 		for _, c := range p.Containers {
+			// A running container goes down gently first: a straight
+			// force-remove kills a database engine mid-write, and at tier 1
+			// the db/ it was writing stays in the user's folder. The remove
+			// below still forces, so a container that won't stop goes anyway.
+			if c.State == string(StateRunning) {
+				_ = eng.Stop(ctx, c.Name)
+			}
 			if err := eng.Remove(ctx, c.Name, true); err != nil {
 				warn("Couldn't remove container %s: %v", c.Name, err)
 			}
