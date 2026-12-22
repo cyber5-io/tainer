@@ -309,3 +309,53 @@ func TestPerformUpdateIsTheRowsUpdateButton(t *testing.T) {
 		t.Fatalf("args %q", got)
 	}
 }
+
+// The newer-tainer row's click runs the CLI self-update and re-checks after.
+func TestUpdateTainerRunsTheSelfUpdate(t *testing.T) {
+	record(t)
+	cli, args := argsCLI(t, `echo '{"v":1}'`)
+	a := &app{ctx: context.Background(), cli: cli}
+	a.updates.tainer = &releaseInfo{Installed: "1.7.0", Available: "1.7.1", UpdateAvailable: true}
+	a.updateTainer()
+	a.bg.Wait()
+	got := readArgs(t, args)
+	if len(got) == 0 || got[0] != "update core --yes --json" {
+		t.Fatalf("args %q, want the self-update first", got)
+	}
+	if len(got) < 2 || got[1] != "update --check --json" {
+		t.Fatalf("args %q, want a re-check after", got)
+	}
+	if a.updates.tainerBusy {
+		t.Fatal("still busy after the run")
+	}
+}
+
+// A failed self-update notifies and leaves the offer standing.
+func TestUpdateTainerFailureNotifies(t *testing.T) {
+	r := record(t)
+	a := &app{ctx: context.Background(), cli: fakeCLI(t, `echo '{"v":1,"error":{"code":"x","message":"the download failed its checksum"}}'; exit 1`)}
+	a.updates.tainer = &releaseInfo{Installed: "1.7.0", Available: "1.7.1", UpdateAvailable: true}
+	a.updateTainer()
+	a.bg.Wait()
+	if n := r.notes(); len(n) != 1 || !strings.Contains(n[0], "checksum") {
+		t.Fatalf("got %q", n)
+	}
+	if a.updates.tainer == nil || a.updates.tainerBusy {
+		t.Fatal("a failed update must keep the offer and rest the row")
+	}
+}
+
+// Clicks while one run is in flight, or with nothing to install, do nothing.
+func TestUpdateTainerIgnoresIdleClicks(t *testing.T) {
+	record(t)
+	cli, args := argsCLI(t, `echo '{"v":1}'`)
+	a := &app{ctx: context.Background(), cli: cli}
+	a.updateTainer() // no update known
+	a.updates.tainer = &releaseInfo{Available: "1.7.1", UpdateAvailable: true}
+	a.updates.tainerBusy = true
+	a.updateTainer() // already running
+	a.bg.Wait()
+	if _, err := os.Stat(args); !os.IsNotExist(err) {
+		t.Fatalf("args %q, want none", readArgs(t, args))
+	}
+}

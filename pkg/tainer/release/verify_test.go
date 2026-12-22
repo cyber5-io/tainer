@@ -115,3 +115,14 @@ func TestDownloadUsesFixedName(t *testing.T) {
 		t.Fatalf("path %q err %v", p, err)
 	}
 }
+
+// apt-get only treats an argument as a local file when it looks like one:
+// the download's fixed name carries the platform's extension.
+func TestDownloadNameByPlatform(t *testing.T) {
+	if got := downloadName("darwin"); got != "tainer-update.pkg" {
+		t.Errorf("darwin: %q", got)
+	}
+	if got := downloadName("linux"); got != "tainer-update.deb" {
+		t.Errorf("linux: %q", got)
+	}
+}

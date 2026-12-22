@@ -253,13 +253,20 @@ func TestViewModelListedOnlyIsNotEmpty(t *testing.T) {
 	}
 }
 
-func TestViewModelTainerReleaseIsAPassiveNote(t *testing.T) {
-	if v := buildView(snapshot{Engine: "healthy"}); v.TainerNote != "" {
-		t.Fatalf("no release, no note: %q", v.TainerNote)
+func TestViewModelTainerReleaseIsAButton(t *testing.T) {
+	if v := buildView(snapshot{Engine: "healthy"}); v.TainerNote != "" || v.TainerClick {
+		t.Fatalf("no release, no note: %+v", v)
 	}
-	v := buildView(snapshot{Engine: "healthy", TainerUpdate: "1.7.0"})
-	if v.TainerNote != "tainer 1.7.0 is out — update from your package manager" {
-		t.Fatalf("got %q", v.TainerNote)
+	v := buildView(snapshot{Engine: "healthy", TainerUpdate: "1.7.1"})
+	if v.TainerNote != "tainer 1.7.1 is ready — install it" || !v.TainerClick {
+		t.Fatalf("got %q click=%v", v.TainerNote, v.TainerClick)
+	}
+}
+
+func TestViewModelTainerUpdateRunningShowsAndDisarms(t *testing.T) {
+	v := buildView(snapshot{Engine: "healthy", TainerUpdate: "1.7.1", TainerBusy: true})
+	if v.TainerNote != "Updating tainer…" || v.TainerClick {
+		t.Fatalf("got %q click=%v", v.TainerNote, v.TainerClick)
 	}
 }
 

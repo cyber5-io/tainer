@@ -679,3 +679,38 @@ func TestPodLineShowsControlVersions(t *testing.T) {
 		t.Errorf("podLine = %q, want %q", got, want)
 	}
 }
+
+// A Linux check reads the linux block: its own version decides the update,
+// and the Mac-only menu app is never offered.
+func TestCheckSelfOnLinuxReadsTheLinuxBlock(t *testing.T) {
+	onLinux(t, "amd64")
+	f := newFakeSelf()
+	f.install(t)
+	f.tainer, f.menu = "1.7.0", ""
+	f.latest.Tainer = release.Artifact{Version: "1.8.0", Notes: "Mac only so far"}
+	f.latest.Menu = release.Artifact{Version: "1.8.0", Notes: "New badge"}
+	f.latest.Linux = release.LinuxArtifacts{
+		Version: "1.7.1", Notes: "Delete, politely",
+		Amd64: release.Artifact{URL: "https://example.com/tainer_1.7.1_amd64.deb", SHA256: "d1"},
+	}
+	st := checkSelf(context.Background(), true)
+	if st.Tainer.Available != "1.7.1" || !st.Tainer.UpdateAvailable || st.Tainer.Notes != "Delete, politely" {
+		t.Errorf("tainer = %+v, want the linux release", st.Tainer)
+	}
+	if st.Menu.UpdateAvailable {
+		t.Errorf("menu offered on linux: %+v", st.Menu)
+	}
+}
+
+// A Linux check with no linux block sees no update, whatever the Mac block says.
+func TestCheckSelfOnLinuxWithoutABlockStaysQuiet(t *testing.T) {
+	onLinux(t, "amd64")
+	f := newFakeSelf()
+	f.install(t)
+	f.tainer = "1.7.0"
+	f.latest.Tainer = release.Artifact{Version: "1.8.0"}
+	st := checkSelf(context.Background(), true)
+	if st.Tainer.UpdateAvailable || st.Tainer.Available != "" {
+		t.Errorf("tainer = %+v, want no update offered", st.Tainer)
+	}
+}

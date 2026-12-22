@@ -98,6 +98,7 @@ func (a *app) snapshot() snapshot {
 	if u.tainer != nil && u.tainer.UpdateAvailable {
 		s.TainerUpdate = u.tainer.Available
 	}
+	s.TainerBusy = u.tainerBusy
 	s.PodUpdates = make(map[string]string, len(u.pods))
 	for k, v := range u.pods {
 		s.PodUpdates[k] = v

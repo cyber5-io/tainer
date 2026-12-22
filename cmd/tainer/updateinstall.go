@@ -15,10 +15,26 @@ import (
 	"github.com/cyber5-io/tainer/pkg/tainer/release"
 )
 
-// selfUpdateSupported is false off macOS, where there is no pkg to install.
-var selfUpdateSupported = goruntime.GOOS == "darwin"
+// updateGOOS and updateGOARCH are the platform the update code serves;
+// tests repoint them.
+var updateGOOS, updateGOARCH = goruntime.GOOS, goruntime.GOARCH
 
-var errSelfUpdateUnsupported = errors.New("updating tainer itself works on macOS only — download the new version from https://tainer.dev")
+// selfUpdateSupported says whether tainer can install its own update here:
+// macOS (signed pkg via Installer) and Linux (deb via pkexec).
+func selfUpdateSupported() bool { return updateGOOS == "darwin" || updateGOOS == "linux" }
+
+// osName names the platform the way people write it.
+func osName(goos string) string {
+	switch goos {
+	case "darwin":
+		return "macOS"
+	case "linux":
+		return "Linux"
+	}
+	return goos
+}
+
+var errSelfUpdateUnsupported = errors.New("tainer can't update itself on this system yet — download the new version from https://tainer.dev")
 
 // installOps is everything installTainer and installMenu touch outside
 // their own logic, so tests can drive them without a network, Installer
@@ -74,7 +90,7 @@ func installedTainerVersion() string {
 // checks, Installer and the runtime. installed is set per target. Prompts
 // read in; prompts, progress and the resume report go to out.
 func liveInstallOps(yes bool, in *bufio.Reader, out io.Writer) installOps {
-	return installOps{
+	ops := installOps{
 		check:    func(ctx context.Context) (release.Latest, bool) { return release.Check(ctx, true) },
 		download: release.DownloadWithProgress,
 		quarantine: func(ctx context.Context, path string) error {
@@ -104,6 +120,18 @@ func liveInstallOps(yes bool, in *bufio.Reader, out io.Writer) installOps {
 		out: out,
 		yes: yes,
 	}
+	if updateGOOS == "linux" {
+		// The deb's integrity is the sha256 from latest.json, checked by the
+		// download itself; there is no Gatekeeper to brief or signature to
+		// read. pkexec raises the desktop's password prompt and apt installs,
+		// the Linux twin of Installer.app.
+		ops.quarantine = func(context.Context, string) error { return nil }
+		ops.verify = func(context.Context, string) error { return nil }
+		ops.openAndWait = func(ctx context.Context, path string) error {
+			return exec.CommandContext(ctx, "pkexec", "apt-get", "install", "-y", path).Run()
+		}
+	}
+	return ops
 }
 
 // liveMenuInstallOps is liveInstallOps for the menu app.
@@ -117,14 +145,18 @@ func liveMenuInstallOps(yes bool, in *bufio.Reader, out io.Writer) installOps {
 // restarting running pods, records them, runs Installer and brings them
 // back afterwards.
 func installTainer(ctx context.Context, ops installOps) (installResult, error) {
-	if !selfUpdateSupported {
+	if !selfUpdateSupported() {
 		return installResult{}, errSelfUpdateUnsupported
 	}
 	latest, ok := ops.check(ctx)
 	if !ok {
 		return installResult{}, errors.New("couldn't find out the latest tainer version — try again later")
 	}
-	from, to := ops.installed(), latest.Tainer.Version
+	art, ok := latest.TainerArtifact(updateGOOS, updateGOARCH)
+	if !ok {
+		return installResult{}, fmt.Errorf("there's no tainer release for %s yet — try again later", osName(updateGOOS))
+	}
+	from, to := ops.installed(), art.Version
 	res := newInstallResult("tainer", from, to)
 	if !release.Newer(to, from) {
 		fmt.Fprintln(ops.out, "tainer is up to date")
@@ -145,7 +177,7 @@ func installTainer(ctx context.Context, ops installOps) (installResult, error) {
 			return res, nil
 		}
 	}
-	err = downloadAndOpen(ctx, ops, latest.Tainer, "tainer "+to, func() error {
+	err = downloadAndOpen(ctx, ops, art, "tainer "+to, func() error {
 		return release.WriteResume(release.ResumeFile{
 			ForVersion:  to,
 			FromVersion: from,
@@ -175,8 +207,8 @@ func installTainer(ctx context.Context, ops installOps) (installResult, error) {
 // installMenu updates the menu app from a verified package. It touches no
 // pods.
 func installMenu(ctx context.Context, ops installOps) (installResult, error) {
-	if !selfUpdateSupported {
-		return installResult{}, errSelfUpdateUnsupported
+	if updateGOOS != "darwin" {
+		return installResult{}, errors.New("here the menu app ships inside the tainer package — updating tainer updates it too")
 	}
 	latest, ok := ops.check(ctx)
 	if !ok {

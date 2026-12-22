@@ -89,9 +89,9 @@ func TestUpdateInAProjectHintsFromAFreshCheck(t *testing.T) {
 
 func TestUpdateCoreWithoutInstallerReportsTheFreshVersion(t *testing.T) {
 	selfTestHome(t)
-	orig := selfUpdateSupported
-	selfUpdateSupported = false
-	t.Cleanup(func() { selfUpdateSupported = orig })
+	orig := updateGOOS
+	updateGOOS = "windows" // no self-update there yet
+	t.Cleanup(func() { updateGOOS = orig })
 	f := newFakeSelf()
 	f.tainer, f.menu = "1.5.6", "1.5.6"
 	f.install(t)

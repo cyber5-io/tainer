@@ -49,16 +49,33 @@ if [ "$dry" = 1 ]; then
     exit 0
 fi
 
-cp "$LATEST" "$CHANNEL/latest.json"
+# latest.json is merged, not copied: debs at hand become the linux block,
+# and without them the channel's standing linux block rides along, so a
+# Mac-only release never erases Linux's own latest.
+python3 "$ROOT/scripts/merge-latest.py" "$LATEST" "$CHANNEL/latest.json" "$VERSION" \
+    ${DEBS[@]+"${DEBS[@]}"} > "$CHANNEL/latest.json.new"
+mv "$CHANNEL/latest.json.new" "$CHANNEL/latest.json"
 { echo "$VERSION $sha"; grep -v "^$VERSION " "$CHANNEL/versions.txt"; } | head -$KEEP > "$CHANNEL/versions.txt.new"
 mv "$CHANNEL/versions.txt.new" "$CHANNEL/versions.txt"
 
+# Re-runs are welcome (a deb catch-up after a Mac-only release): commit,
+# tag and release only what is not already there.
 git -C "$CHANNEL" add latest.json versions.txt
-git -C "$CHANNEL" commit -m "build: $VERSION"
-git -C "$CHANNEL" tag -a "v$VERSION" -m "tainer $VERSION"
+if git -C "$CHANNEL" diff --cached --quiet; then
+    echo "publish-channel: channel files already current"
+else
+    git -C "$CHANNEL" commit -m "build: $VERSION"
+fi
+if ! git -C "$CHANNEL" rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+    git -C "$CHANNEL" tag -a "v$VERSION" -m "tainer $VERSION"
+fi
 git -C "$CHANNEL" push origin main "v$VERSION"
 
-gh release create "v$VERSION" --repo cyber5-io/tainer-get --verify-tag \
-    --title "tainer $VERSION" --notes "$notes" "$PKG" ${DEBS[@]+"${DEBS[@]}"}
+if gh release view "v$VERSION" --repo cyber5-io/tainer-get >/dev/null 2>&1; then
+    gh release upload "v$VERSION" --repo cyber5-io/tainer-get --clobber "$PKG" ${DEBS[@]+"${DEBS[@]}"}
+else
+    gh release create "v$VERSION" --repo cyber5-io/tainer-get --verify-tag \
+        --title "tainer $VERSION" --notes "$notes" "$PKG" ${DEBS[@]+"${DEBS[@]}"}
+fi
 
 echo "published $VERSION — deploy with: $CHANNEL/scripts/promote v$VERSION"

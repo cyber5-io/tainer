@@ -36,6 +36,8 @@ type fakeInstall struct {
 	out          bytes.Buffer
 	// size, when set, makes the download report progress at 0, half and all of it.
 	size int64
+	// artifact is what download was asked to fetch.
+	artifact release.Artifact
 	// outAtOpen is what had been printed when the installer opened.
 	outAtOpen string
 }
@@ -57,6 +59,7 @@ func (f *fakeInstall) ops(stdin string) installOps {
 		},
 		download: func(_ context.Context, a release.Artifact, dir string, report func(done, total int64)) (string, error) {
 			f.steps = append(f.steps, "download")
+			f.artifact = a
 			if f.size > 0 && report != nil {
 				for _, done := range []int64{0, f.size / 2, f.size} {
 					report(done, f.size)
@@ -101,9 +104,9 @@ func (f *fakeInstall) ops(stdin string) installOps {
 
 func onMac(t *testing.T) {
 	t.Helper()
-	old := selfUpdateSupported
-	selfUpdateSupported = true
-	t.Cleanup(func() { selfUpdateSupported = old })
+	old := updateGOOS
+	updateGOOS = "darwin"
+	t.Cleanup(func() { updateGOOS = old })
 }
 
 func TestInstallTainerWarnsAndPostpones(t *testing.T) {
@@ -362,15 +365,15 @@ func TestInstallMenuUpToDate(t *testing.T) {
 }
 
 func TestInstallRefusedOffMac(t *testing.T) {
-	old := selfUpdateSupported
-	selfUpdateSupported = false
-	t.Cleanup(func() { selfUpdateSupported = old })
+	old := updateGOOS
+	updateGOOS = "windows" // no self-update there yet
+	t.Cleanup(func() { updateGOOS = old })
 	f := newFakeInstall()
-	const want = "updating tainer itself works on macOS only — download the new version from https://tainer.dev"
+	const want = "tainer can't update itself on this system yet — download the new version from https://tainer.dev"
 	if _, err := installTainer(context.Background(), f.ops("")); err == nil || err.Error() != want {
 		t.Fatalf("tainer err = %v", err)
 	}
-	if _, err := installMenu(context.Background(), f.ops("")); err == nil || err.Error() != want {
+	if _, err := installMenu(context.Background(), f.ops("")); err == nil || !strings.Contains(err.Error(), "ships inside the tainer package") {
 		t.Fatalf("menu err = %v", err)
 	}
 	if len(f.steps) != 0 {
@@ -468,5 +471,61 @@ func TestInstallTainerInterruptedLeavesResumeFile(t *testing.T) {
 	}
 	if !resumeExists(t) {
 		t.Fatal("resume file dropped after an interrupt")
+	}
+}
+
+// onLinux points the update code at a pretend Linux host for one test.
+func onLinux(t *testing.T, arch string) {
+	t.Helper()
+	goos, goarch := updateGOOS, updateGOARCH
+	t.Cleanup(func() { updateGOOS, updateGOARCH = goos, goarch })
+	updateGOOS, updateGOARCH = "linux", arch
+}
+
+// On Linux the update comes from the linux block: its own version and its
+// arch's deb, even when the Mac release is ahead.
+func TestInstallTainerOnLinuxUsesTheDeb(t *testing.T) {
+	onLinux(t, "amd64")
+	f := newFakeInstall()
+	f.latest.Tainer = release.Artifact{Version: "1.8.0", URL: "https://get.tainer.dev/tainer-1.8.0.pkg"}
+	f.latest.Linux = release.LinuxArtifacts{
+		Version: "1.7.1",
+		Amd64:   release.Artifact{URL: "https://example.com/tainer_1.7.1_amd64.deb", SHA256: "d1"},
+	}
+	f.installed, f.afterOpen = "1.7.0", "1.7.1"
+	res, err := installTainer(context.Background(), f.ops(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.To != "1.7.1" || !res.Updated {
+		t.Errorf("res = %+v, want To 1.7.1 updated", res)
+	}
+	if f.artifact.URL != "https://example.com/tainer_1.7.1_amd64.deb" {
+		t.Errorf("downloaded %q, want the amd64 deb", f.artifact.URL)
+	}
+}
+
+// A Linux host with no linux release yet hears that, not the Mac version.
+func TestInstallTainerOnLinuxWithoutARelease(t *testing.T) {
+	onLinux(t, "arm64")
+	f := newFakeInstall()
+	_, err := installTainer(context.Background(), f.ops(""))
+	if err == nil || !strings.Contains(err.Error(), "Linux") {
+		t.Fatalf("err = %v, want a no-Linux-release error", err)
+	}
+	for _, s := range f.steps {
+		if s == "download" {
+			t.Fatal("downloaded something with no linux release")
+		}
+	}
+}
+
+// The menu app has no package of its own on Linux: it ships inside the deb.
+func TestInstallMenuIsMacOnly(t *testing.T) {
+	onLinux(t, "amd64")
+	f := newFakeInstall()
+	_, err := installMenu(context.Background(), f.ops(""))
+	if err == nil || !strings.Contains(err.Error(), "tainer package") {
+		t.Fatalf("err = %v, want menu-ships-with-the-package", err)
 	}
 }

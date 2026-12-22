@@ -65,6 +65,7 @@ type updateState struct {
 	pods       map[string]string
 	checking   bool
 	recheck    bool // a check was asked for while one ran
+	tainerBusy bool // tainer's own update is running
 	outcome    checkOutcome
 	outcomeGen int
 	bulk       bulkRun
@@ -261,6 +262,32 @@ func (a *app) updateOne(pod string) bool {
 		return false
 	}
 	return true
+}
+
+// updateTainer is the newer-tainer row's click: the CLI updates tainer
+// itself (download, checksum, pkexec apt), then the menu re-checks so the
+// row clears. Clicks while it runs, or with nothing to install, do nothing.
+func (a *app) updateTainer() {
+	a.mu.Lock()
+	if a.updates.tainerBusy || a.updates.tainer == nil || !a.updates.tainer.UpdateAvailable {
+		a.mu.Unlock()
+		return
+	}
+	a.updates.tainerBusy = true
+	a.mu.Unlock()
+	onStateChanged()
+	a.spawn(func() {
+		_, msg := runCLI(a.ctx, a.cli, []string{"update", "core", "--yes", "--json"}, false)
+		a.mu.Lock()
+		a.updates.tainerBusy = false
+		a.mu.Unlock()
+		onStateChanged()
+		if msg != "" {
+			notify("tainer couldn’t update: " + msg)
+			return
+		}
+		a.checkUpdates()
+	})
 }
 
 // updatePods is a pod row's update button: running pods restart while they

@@ -154,3 +154,52 @@ func TestBaseURL(t *testing.T) {
 		t.Fatal(BaseURL())
 	}
 }
+
+// The linux block carries its own version: a Mac release can ship first
+// and Linux clients keep seeing their own latest until the debs follow.
+func TestTainerArtifactPicksThePlatform(t *testing.T) {
+	var l Latest
+	if err := json.Unmarshal([]byte(`{
+		"tainer":{"version":"1.7.1","url":"https://get.tainer.dev/t.pkg","sha256":"abc","notes":"mac notes"},
+		"linux":{"version":"1.7.0","notes":"linux notes",
+			"amd64":{"url":"https://example.com/tainer_1.7.0_amd64.deb","sha256":"d1"},
+			"arm64":{"url":"https://example.com/tainer_1.7.0_arm64.deb","sha256":"d2"}},
+		"control":{"tag":"1.0.15"}}`), &l); err != nil {
+		t.Fatal(err)
+	}
+	mac, ok := l.TainerArtifact("darwin", "arm64")
+	if !ok || mac.Version != "1.7.1" || mac.URL != "https://get.tainer.dev/t.pkg" || mac.Notes != "mac notes" {
+		t.Fatalf("darwin: %+v ok=%v", mac, ok)
+	}
+	amd, ok := l.TainerArtifact("linux", "amd64")
+	if !ok || amd.Version != "1.7.0" || amd.URL != "https://example.com/tainer_1.7.0_amd64.deb" ||
+		amd.SHA256 != "d1" || amd.Notes != "linux notes" {
+		t.Fatalf("linux/amd64: %+v ok=%v", amd, ok)
+	}
+	arm, ok := l.TainerArtifact("linux", "arm64")
+	if !ok || arm.URL != "https://example.com/tainer_1.7.0_arm64.deb" || arm.Version != "1.7.0" {
+		t.Fatalf("linux/arm64: %+v ok=%v", arm, ok)
+	}
+}
+
+// Without a linux block (or for an unknown platform) there is no artifact:
+// clients stay quiet instead of offering the Mac pkg.
+func TestTainerArtifactAbsentPlatformsSayNo(t *testing.T) {
+	var l Latest
+	if err := json.Unmarshal([]byte(goodJSON), &l); err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := l.TainerArtifact("linux", "amd64"); ok {
+		t.Fatalf("linux without a block: %+v ok=true", a)
+	}
+	if a, ok := l.TainerArtifact("linux", "riscv64"); ok {
+		t.Fatalf("unknown arch: %+v ok=true", a)
+	}
+	if a, ok := l.TainerArtifact("windows", "amd64"); ok {
+		t.Fatalf("windows: %+v ok=true", a)
+	}
+	var empty Latest
+	if a, ok := empty.TainerArtifact("darwin", "arm64"); ok {
+		t.Fatalf("empty darwin: %+v ok=true", a)
+	}
+}

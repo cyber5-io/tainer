@@ -126,15 +126,28 @@ func checkSelf(ctx context.Context, force bool) selfStatus {
 	if !ok {
 		return st
 	}
-	st.Tainer.Available = latest.Tainer.Version
-	st.Tainer.Notes = latest.Tainer.Notes
-	st.Tainer.UpdateAvailable = release.Newer(latest.Tainer.Version, st.Tainer.Installed)
-	st.Menu.Available = latest.Menu.Version
-	st.Menu.Notes = latest.Menu.Notes
-	st.Menu.MinTainer = latest.Menu.MinTainer
-	st.Menu.UpdateAvailable = menuWanted(latest.Menu.Version, st.Menu.Installed)
-	st.Menu.NeedsTainerFirst = st.Menu.UpdateAvailable && latest.Menu.MinTainer != "" &&
-		release.Newer(latest.Menu.MinTainer, st.Tainer.Installed)
+	art, aok := latest.TainerArtifact(updateGOOS, updateGOARCH)
+	if !aok && updateGOOS != "linux" {
+		// A platform without its own installer still hears about the
+		// canonical release; Linux has its own cadence and stays quiet
+		// until its block appears.
+		art, aok = latest.Tainer, latest.Tainer.Version != ""
+	}
+	if aok {
+		st.Tainer.Available = art.Version
+		st.Tainer.Notes = art.Notes
+		st.Tainer.UpdateAvailable = release.Newer(art.Version, st.Tainer.Installed)
+	}
+	// The menu app's own package is a Mac pkg; everywhere else it ships
+	// inside the tainer package and updates with it.
+	if updateGOOS == "darwin" {
+		st.Menu.Available = latest.Menu.Version
+		st.Menu.Notes = latest.Menu.Notes
+		st.Menu.MinTainer = latest.Menu.MinTainer
+		st.Menu.UpdateAvailable = menuWanted(latest.Menu.Version, st.Menu.Installed)
+		st.Menu.NeedsTainerFirst = st.Menu.UpdateAvailable && latest.Menu.MinTainer != "" &&
+			release.Newer(latest.Menu.MinTainer, st.Tainer.Installed)
+	}
 	return st
 }
 
@@ -204,14 +217,14 @@ func (r selfUpdateRun) installOpsFor(menu bool, st selfStatus) installOps {
 
 // tainerLine and menuLine describe a self-update in the listing.
 func tainerLine(t tainerRelease) string {
-	if !selfUpdateSupported {
+	if !selfUpdateSupported() {
 		return fmt.Sprintf("tainer %s available — download it from %s", t.Available, downloadPage)
 	}
 	return fmt.Sprintf("tainer %s → %s", orNone(t.Installed), t.Available)
 }
 
 func menuLine(m menuRelease) string {
-	if !selfUpdateSupported {
+	if !selfUpdateSupported() {
 		return fmt.Sprintf("menu app %s available — download it from %s", m.Available, downloadPage)
 	}
 	s := fmt.Sprintf("menu app %s → %s", orNone(m.Installed), m.Available)
@@ -276,8 +289,8 @@ func updateEverything(ctx context.Context, r selfUpdateRun) (handOff bool, err e
 			pods, held = podsWithUpdates(rep), heldPods(rep)
 		}
 	}
-	doTainer := st.Tainer.UpdateAvailable && selfUpdateSupported
-	doMenu := st.Menu.UpdateAvailable && selfUpdateSupported
+	doTainer := st.Tainer.UpdateAvailable && selfUpdateSupported()
+	doMenu := st.Menu.UpdateAvailable && selfUpdateSupported() && updateGOOS == "darwin"
 	var running []string
 	if doTainer {
 		running = runningPodNames(checkCtx)
@@ -540,7 +553,7 @@ func runUpdateSelf(outMode tui.OutputMode, word string, yes bool) {
 	defer stop()
 
 	menu := target == "menu"
-	if !selfUpdateSupported {
+	if !selfUpdateSupported() {
 		st := checkSelf(ctx, true)
 		res := newInstallResult(target, st.Tainer.Installed, st.Tainer.Available)
 		line := tainerLine(st.Tainer)

@@ -262,12 +262,14 @@ func (m *menuWindow) apply() {
 	m.doctor.update(d.Title, symbolIcon(d.Symbol), d.Busy, d.Enabled)
 }
 
-// buildNotes lays out the rows under the status header: the passive note
-// about a newer tainer (it updates with its package), or the restart
-// question while an update waits for an answer.
+// buildNotes lays out the rows under the status header: the newer-tainer
+// row (a button that installs it, or the passive line while it installs),
+// or the restart question while an update waits for an answer.
 func (m *menuWindow) buildNotes(vs viewState) {
 	clearBox(m.notes)
-	if vs.TainerNote != "" {
+	if vs.TainerNote != "" && vs.TainerClick {
+		m.notes.Append(newMenuItem(vs.TainerNote, iconDownload, "tm-link", true, func() { m.a.updateTainer() }).btn)
+	} else if vs.TainerNote != "" {
 		line := gtk.NewBox(gtk.OrientationHorizontal, 10)
 		line.SetMarginStart(8)
 		line.SetMarginEnd(8)

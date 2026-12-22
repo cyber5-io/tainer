@@ -34,6 +34,7 @@ type snapshot struct {
 	Doctor  doctorRun
 
 	TainerUpdate string            // the newer tainer release; "" when none
+	TainerBusy   bool              // tainer's own update is running
 	PodUpdates   map[string]string // pod -> the parts with an update
 	Checking     bool
 	CheckOutcome checkOutcome
@@ -179,9 +180,11 @@ type viewState struct {
 	DashboardHelp string // why the dashboard button is disabled; "" when enabled
 	Doctor        doctorRow
 	TainerNote    string
-	Check         checkRow
-	Bulk          *bulkRow // nil when hidden
-	Confirm       string   // the restart warning awaiting an answer
+	// TainerClick arms the note: clicking it installs the newer tainer.
+	TainerClick bool
+	Check       checkRow
+	Bulk        *bulkRow // nil when hidden
+	Confirm     string   // the restart warning awaiting an answer
 }
 
 func buildView(s snapshot) viewState {
@@ -250,8 +253,11 @@ func buildView(s snapshot) viewState {
 	// An unanswered restart question takes the update rows' place.
 	if s.Confirm != nil {
 		v.Confirm = podsWarning(s.Confirm)
+	} else if s.TainerBusy {
+		v.TainerNote = "Updating tainer…"
 	} else if s.TainerUpdate != "" {
-		v.TainerNote = "tainer " + s.TainerUpdate + " is out — update from your package manager"
+		v.TainerNote = "tainer " + s.TainerUpdate + " is ready — install it"
+		v.TainerClick = true
 	}
 	v.Check = buildCheckRow(s.Checking, s.CheckOutcome)
 	// The bulk row shows while there are 2+ pod updates, and stays through a

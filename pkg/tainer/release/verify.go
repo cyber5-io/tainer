@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"strings"
 	"time"
 )
@@ -57,7 +58,7 @@ func DownloadWithProgress(ctx context.Context, a Artifact, dir string, report fu
 		return "", fmt.Errorf("the download failed (HTTP %d)", resp.StatusCode)
 	}
 	// Fixed name: the URL must never influence what pkgutil prints.
-	dest := filepath.Join(dir, "tainer-update.pkg")
+	dest := filepath.Join(dir, downloadName(goruntime.GOOS))
 	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return "", err
@@ -76,6 +77,15 @@ func DownloadWithProgress(ctx context.Context, a Artifact, dir string, report fu
 		return "", errors.New("the download didn't match its checksum")
 	}
 	return dest, nil
+}
+
+// downloadName is the fixed on-disk name of a tainer download, with the
+// extension the platform's installer insists on.
+func downloadName(goos string) string {
+	if goos == "linux" {
+		return "tainer-update.deb"
+	}
+	return "tainer-update.pkg"
 }
 
 var leafCert = regexp.MustCompile(`^1\. Developer ID Installer: .+ \(C8J8D9XJP6\)$`)

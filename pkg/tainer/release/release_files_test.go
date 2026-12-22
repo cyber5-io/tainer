@@ -184,3 +184,65 @@ func TestReleaseFilesScript(t *testing.T) {
 		}
 	})
 }
+
+// merge-latest.py composes the channel's latest.json: the fresh Mac release,
+// a linux block built from the debs at hand — or the channel's old linux
+// block carried forward, so a Mac-only release never erases Linux.
+func TestMergeLatestScript(t *testing.T) {
+	script, err := filepath.Abs("../../../scripts/merge-latest.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	core := filepath.Join(dir, "core.json")
+	os.WriteFile(core, []byte(`{"tainer":{"version":"1.7.1","url":"https://get.tainer.dev/releases/1.7.1/t.pkg","sha256":"abc","notes":"Linux updates itself now."},"control":{"tag":"1.0.15"}}`), 0o644)
+	channel := filepath.Join(dir, "channel.json")
+	os.WriteFile(channel, []byte(`{"tainer":{"version":"1.7.0","url":"u","sha256":"s","notes":"n"},"linux":{"version":"1.6.9","notes":"old","amd64":{"url":"x","sha256":"y"}},"control":{"tag":"1.0.14"}}`), 0o644)
+	amd := filepath.Join(dir, "tainer_1.7.1_amd64.deb")
+	arm := filepath.Join(dir, "tainer_1.7.1_arm64.deb")
+	os.WriteFile(amd, []byte("deb-a"), 0o644)
+	os.WriteFile(arm, []byte("deb-b"), 0o644)
+
+	run := func(args ...string) map[string]any {
+		t.Helper()
+		out, err := exec.Command("python3", append([]string{script}, args...)...).Output()
+		if err != nil {
+			t.Fatalf("merge-latest %v: %v", args, err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatalf("not json: %v\n%s", err, out)
+		}
+		return doc
+	}
+
+	// With debs: a fresh linux block, shas from the files, GitHub asset URLs.
+	doc := run(core, channel, "1.7.1", amd, arm)
+	linux := doc["linux"].(map[string]any)
+	if linux["version"] != "1.7.1" || linux["notes"] != "Linux updates itself now." {
+		t.Fatalf("linux block = %v", linux)
+	}
+	a := linux["amd64"].(map[string]any)
+	if a["url"] != "https://github.com/cyber5-io/tainer-get/releases/download/v1.7.1/tainer_1.7.1_amd64.deb" || a["sha256"] != fileSum(t, amd) {
+		t.Fatalf("amd64 = %v", a)
+	}
+	if b := linux["arm64"].(map[string]any); b["sha256"] != fileSum(t, arm) {
+		t.Fatalf("arm64 = %v", b)
+	}
+	if doc["tainer"].(map[string]any)["version"] != "1.7.1" {
+		t.Fatalf("tainer = %v", doc["tainer"])
+	}
+
+	// Without debs: the channel's standing linux block rides along.
+	doc = run(core, channel, "1.7.1")
+	if v := doc["linux"].(map[string]any)["version"]; v != "1.6.9" {
+		t.Fatalf("carried linux = %v", doc["linux"])
+	}
+
+	// Without debs or a standing block: no linux key at all.
+	bare := filepath.Join(dir, "bare.json")
+	os.WriteFile(bare, []byte(`{"tainer":{"version":"1.7.0"}}`), 0o644)
+	if doc := run(core, bare, "1.7.1"); doc["linux"] != nil {
+		t.Fatalf("invented a linux block: %v", doc["linux"])
+	}
+}

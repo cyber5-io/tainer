@@ -41,13 +41,48 @@ type Artifact struct {
 	MinTainer string `json:"minTainer,omitempty"`
 }
 
-// Latest is the parsed latest.json.
+// LinuxArtifacts is the linux block of latest.json: one version and note
+// covering the per-architecture debs. It carries its own version, so a Mac
+// release can go out first and Linux follow when its installers are built.
+type LinuxArtifacts struct {
+	Version string   `json:"version"`
+	Notes   string   `json:"notes"`
+	Amd64   Artifact `json:"amd64"`
+	Arm64   Artifact `json:"arm64"`
+}
+
+// Latest is the parsed latest.json. The tainer block is the Mac release —
+// the name predates other platforms and every shipped Mac client reads it.
 type Latest struct {
-	Tainer  Artifact `json:"tainer"`
-	Menu    Artifact `json:"menu"`
+	Tainer  Artifact       `json:"tainer"`
+	Menu    Artifact       `json:"menu"`
+	Linux   LinuxArtifacts `json:"linux"`
 	Control struct {
 		Tag string `json:"tag"`
 	} `json:"control"`
+}
+
+// TainerArtifact returns the tainer package for the platform, its version
+// and notes filled in; ok is false when the platform has no release.
+func (l Latest) TainerArtifact(goos, goarch string) (Artifact, bool) {
+	switch goos {
+	case "darwin":
+		// One universal pkg covers both Mac architectures.
+		return l.Tainer, l.Tainer.Version != ""
+	case "linux":
+		var a Artifact
+		switch goarch {
+		case "amd64":
+			a = l.Linux.Amd64
+		case "arm64":
+			a = l.Linux.Arm64
+		default:
+			return Artifact{}, false
+		}
+		a.Version, a.Notes = l.Linux.Version, l.Linux.Notes
+		return a, a.Version != "" && a.URL != ""
+	}
+	return Artifact{}, false
 }
 
 type cacheFile struct {
