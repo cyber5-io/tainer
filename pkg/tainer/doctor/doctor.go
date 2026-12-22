@@ -169,7 +169,7 @@ func Run(ctx context.Context, opts Options) Report {
 	d.checkNetworkMode()
 	d.checkRouter(ctx, eng)
 	d.checkPorts()
-	d.checkEdge()
+	d.checkEdge(ctx, eng)
 	d.checkTLS()
 	d.checkDNS(ctx)
 	d.checkSSHConfig()
@@ -396,34 +396,88 @@ func routersDown(ctx context.Context, eng *engine.Client) []string {
 // this from a pod problem matters because the remedy is different —
 // restarting a pod won't bring the port back; restarting the stack
 // (or waiting for the daemon's watchdog to respawn the child) will.
-func (d *run) checkEdge() {
-	d.start("edge")
-	probe := func() []string {
-		var dead []string
-		for _, port := range []string{"443", "80"} {
-			conn, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 2*time.Second)
-			if err != nil {
-				dead = append(dead, port)
-				continue
-			}
-			conn.Close()
-		}
-		return dead
+// edgeDial reaches one host edge port; tests repoint it.
+var edgeDial = func(port string) (net.Conn, error) {
+	return net.DialTimeout("tcp", "127.0.0.1:"+port, 2*time.Second)
+}
+
+// speaksHTTP sends one bare request down an open connection and reports
+// whether anything that talks HTTP answers. The router's caddy answers
+// every unknown host with an empty 200, so silence or a slammed
+// connection means the process behind the port is wedged.
+func speaksHTTP(conn net.Conn) bool {
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: doctor.probe.invalid\r\nConnection: close\r\n\r\n"); err != nil {
+		return false
 	}
-	dead := probe()
+	buf := make([]byte, 8)
+	n, _ := conn.Read(buf)
+	return strings.HasPrefix(string(buf[:n]), "HTTP/1.")
+}
+
+// probeEdge dials 443 and 80 and, on 80, checks HTTP actually comes back.
+// dead names ports nothing listens on; wedged is a port 80 that accepted
+// the dial and then served nothing — a running-but-broken router.
+func probeEdge() (dead []string, wedged bool) {
+	for _, port := range []string{"443", "80"} {
+		conn, err := edgeDial(port)
+		if err != nil {
+			dead = append(dead, port)
+			continue
+		}
+		if port == "80" && !speaksHTTP(conn) {
+			wedged = true
+		}
+		conn.Close()
+	}
+	return dead, wedged
+}
+
+func (d *run) checkEdge(ctx context.Context, eng *engine.Client) {
+	d.start("edge")
+	dead, wedged := probeEdge()
 	// When --fix just started the daemon or restarted the router, the
 	// port forwarders spawn during the post-boot reconcile — a few
 	// seconds behind us. Poll briefly instead of failing the race.
-	if len(dead) > 0 && d.fixedInfra {
+	if (len(dead) > 0 || wedged) && d.fixedInfra {
 		deadline := time.Now().Add(12 * time.Second)
-		for len(dead) > 0 && time.Now().Before(deadline) {
+		for (len(dead) > 0 || wedged) && time.Now().Before(deadline) {
 			time.Sleep(time.Second)
-			dead = probe()
+			dead, wedged = probeEdge()
 		}
 	}
-	if len(dead) == 0 {
+	if wedged && len(dead) == 0 && d.opts.Fix && eng != nil {
+		// The router accepted the dial and served nothing — seen after a
+		// Linux boot resurrects the container with a broken caddy inside.
+		// A bounce rebuilds its wiring; recreate stays with router.Ensure.
+		stopErr := eng.Stop(ctx, router.WebContainerName)
+		startErr := eng.Start(ctx, router.WebContainerName)
+		if stopErr == nil && startErr == nil {
+			d.fixedInfra = true
+			deadline := time.Now().Add(12 * time.Second)
+			for time.Now().Before(deadline) {
+				if dead, wedged = probeEdge(); len(dead) == 0 && !wedged {
+					break
+				}
+				time.Sleep(time.Second)
+			}
+			if len(dead) == 0 && !wedged {
+				d.edgeUp = true
+				d.add(Result{Name: "edge", Status: StatusOK,
+					Detail: "the router answered the door but served nothing — restarted", Fixed: true})
+				return
+			}
+		}
+	}
+	if len(dead) == 0 && !wedged {
 		d.edgeUp = true
 		d.add(Result{Name: "edge", Status: StatusOK, Detail: "listening on 443 + 80 — your sites are reachable"})
+		return
+	}
+	if wedged && len(dead) == 0 {
+		d.add(Result{Name: "edge", Status: StatusFail,
+			Detail: "host port 80 accepts connections but serves nothing — the router is up yet wedged",
+			Hint:   "run `tainer doctor --fix` to restart the router"})
 		return
 	}
 	d.add(Result{Name: "edge", Status: StatusFail,
