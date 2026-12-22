@@ -118,7 +118,7 @@ func TestCheckSnapshotRequiresV(t *testing.T) {
 func TestJSONSnapshotStatusProject(t *testing.T) {
 	snap := projectStatusSnapshot{
 		Daemon:  daemonStatus{Socket: "/run/cyberstack.sock", Running: true, PID: 42, Reachable: true},
-		Project: "blog", PodID: 7, State: "running", Domain: "blog.tainer.me",
+		Project: "blog", Path: "/p/blog", PodID: 7, State: "running", Domain: "blog.tainer.me",
 		Ports:      []manifest.PortEntry{{Role: "web", Container: 80}},
 		Containers: []containerStatus{{Role: "app", Name: "blog-app", State: "running", IP: "10.0.0.2"}},
 	}

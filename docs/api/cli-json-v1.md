@@ -215,6 +215,7 @@ Each row may also carry `"controlDev": true`: the project is a dashboard checkou
   "v": 1,
   "daemon": {"socket": "/run/cyberstack.sock", "running": true, "pid": 42, "reachable": true},
   "project": "blog",
+  "path": "/p/blog",
   "podId": 7,
   "state": "running",
   "domain": "blog.tainer.me",

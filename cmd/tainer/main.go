@@ -411,8 +411,10 @@ func resolveStatusFocus(global bool, posArgs []string) statusFocus {
 
 // projectStatusSnapshot is the detail view's data shape.
 type projectStatusSnapshot struct {
-	Daemon     daemonStatus
-	Project    string
+	Daemon  daemonStatus
+	Project string
+	// Path is the project's folder on the host, from the registry.
+	Path       string
 	PodID      int
 	State      string
 	Domain     string
@@ -450,7 +452,8 @@ func collectProjectStatus(ctx context.Context, project string) projectStatusSnap
 
 	// Try to load the manifest via the registry to get domain + ports
 	// even when the daemon is down or the pod isn't running.
-	if mPath, _, err := locateManifest([]string{project}); err == nil {
+	if mPath, projectDir, err := locateManifest([]string{project}); err == nil {
+		snap.Path = projectDir
 		if m, mErr := manifest.Load(mPath); mErr == nil {
 			snap.Domain = m.Project.Domain
 			snap.Ports = m.Ports
@@ -527,6 +530,9 @@ func runStatusProjectStyled(s projectStatusSnapshot) {
 		}
 		bold := lipgloss.NewStyle().Bold(true)
 		fmt.Println("    " + mark + bold.Render(s.Project) + "  " + muted.Render(s.State))
+	}
+	if s.Path != "" {
+		fmt.Println("      " + muted.Render(s.Path))
 	}
 
 	// --- Containers block (only if we have them) ---
@@ -623,6 +629,9 @@ func runStatusProjectPlain(s projectStatusSnapshot) {
 	} else {
 		fmt.Printf("%s   pod %d   %s\n", s.Project, s.PodID, s.State)
 	}
+	if s.Path != "" {
+		fmt.Printf("  dir: %s\n", s.Path)
+	}
 	for _, c := range s.Containers {
 		ip := c.IP
 		if ip == "" {
@@ -654,6 +663,7 @@ func runStatusProjectJSON(s projectStatusSnapshot) {
 	out := struct {
 		Daemon     daemonStatus         `json:"daemon"`
 		Project    string               `json:"project"`
+		Path       string               `json:"path,omitempty"`
 		PodID      int                  `json:"podId,omitempty"`
 		State      string               `json:"state,omitempty"`
 		Domain     string               `json:"domain,omitempty"`
@@ -661,7 +671,7 @@ func runStatusProjectJSON(s projectStatusSnapshot) {
 		Containers []containerStatus    `json:"containers"`
 		QueryError string               `json:"queryError,omitempty"`
 	}{
-		Daemon: s.Daemon, Project: s.Project, PodID: s.PodID,
+		Daemon: s.Daemon, Project: s.Project, Path: s.Path, PodID: s.PodID,
 		State: s.State, Domain: s.Domain, Ports: s.Ports,
 		Containers: s.Containers, QueryError: s.QueryError,
 	}

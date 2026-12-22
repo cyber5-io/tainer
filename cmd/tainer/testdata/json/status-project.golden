@@ -6,6 +6,7 @@
     "reachable": true
   },
   "project": "blog",
+  "path": "/p/blog",
   "podId": 7,
   "state": "running",
   "domain": "blog.tainer.me",
