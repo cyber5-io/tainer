@@ -37,3 +37,13 @@ contents:
     dst: /usr/lib/systemd/system/cyberstack.service
     file_info:
       mode: 0644
+  # tainer SSH client config: system-wide drop-in so bare
+  # `ssh <pod>@ssh.tainer.me` resolves to the tainer key for every user,
+  # including those with no ~/.ssh/config (same file the macOS pkg's
+  # postinstall writes). Debian/Ubuntu's stock /etc/ssh/ssh_config
+  # includes ssh_config.d/*.conf; `~` expands per connecting user.
+  - src: packaging/linux/ssh-dropin.conf
+    dst: /etc/ssh/ssh_config.d/0-tainer.conf
+    type: config
+    file_info:
+      mode: 0644
