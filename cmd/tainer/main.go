@@ -1626,8 +1626,8 @@ func runStartPlain(ctx context.Context, manifestPath, projectDir, projectName st
 }
 
 // runStartJSON emits the StartResult as JSON. Useful for scripts; the
-// shape mirrors pod.StartResult exactly so future Go consumers can
-// unmarshal it directly. Nil service slices are normalised to empty
+// shape mirrors pod.StartResult (plus SiteReady) so future Go consumers
+// can unmarshal it directly. Nil service slices are normalised to empty
 // arrays so the JSON contract is `[]` (always iterable) rather than
 // `null` (consumers have to special-case).
 func runStartJSON(ctx context.Context, manifestPath, projectDir string) {
@@ -1639,17 +1639,38 @@ func runStartJSON(ctx context.Context, manifestPath, projectDir string) {
 		ProjectDir:   projectDir,
 	})
 	must(withCode("start-failed", err))
-	emitStartJSON(res)
+	emitStartJSON(res, startSiteWarmup(ctx, res, manifestPath, projectDir))
 }
 
-func emitStartJSON(res *pod.StartResult) {
+// waitSiteReady is pod.WaitHTTPReady behind a seam the tests can swap.
+var waitSiteReady = pod.WaitHTTPReady
+
+// startSiteWarmup holds the JSON path to the same standard as the styled
+// one: don't say "started" while the site still answers 5xx. The dashboard
+// relays `start --json`, so without this a pod card offers Open while
+// WordPress is still installing. True means the site answered — or there
+// was nothing to probe (already running, no domain, or a node pod whose
+// app/ is still empty and can never answer); false means the warmup
+// timed out, which is a warning, never a failure.
+func startSiteWarmup(ctx context.Context, res *pod.StartResult, manifestPath, projectDir string) bool {
+	if res.AlreadyRunning || res.Domain == "" || nodeAppMissing(manifestPath, projectDir) {
+		return true
+	}
+	_, ok := waitSiteReady(ctx, res.Domain, startWarmupTimeout)
+	return ok
+}
+
+func emitStartJSON(res *pod.StartResult, siteReady bool) {
 	if res.HTTPServices == nil {
 		res.HTTPServices = []pod.HTTPSvcResult{}
 	}
 	if res.TCPServices == nil {
 		res.TCPServices = []pod.TCPSvcResult{}
 	}
-	jsonDoc(res)
+	jsonDoc(struct {
+		*pod.StartResult
+		SiteReady bool
+	}{res, siteReady})
 }
 
 // runStartWork captures pod.Start's result into the closure variable

@@ -14,5 +14,6 @@
       "Host": "127.0.0.1:70"
     }
   ],
-  "AlreadyRunning": false
+  "AlreadyRunning": false,
+  "SiteReady": true
 }

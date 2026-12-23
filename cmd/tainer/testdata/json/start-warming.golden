@@ -1,0 +1,9 @@
+{
+  "Pod": "blog",
+  "PodID": 7,
+  "Domain": "blog.tainer.me",
+  "HTTPServices": [],
+  "TCPServices": [],
+  "AlreadyRunning": false,
+  "SiteReady": false
+}

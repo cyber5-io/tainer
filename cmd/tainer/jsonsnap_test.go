@@ -162,10 +162,13 @@ func TestJSONSnapshotStart(t *testing.T) {
 			Pod: "blog", PodID: 7, Domain: "blog.tainer.me",
 			HTTPServices: []pod.HTTPSvcResult{{Role: "web", URL: "https://blog.tainer.me"}},
 			TCPServices:  []pod.TCPSvcResult{{Role: "db", Host: "127.0.0.1:70"}},
-		})
+		}, true)
 	})
 	assertSnapshot(t, "start-nil-services", func() {
-		emitStartJSON(&pod.StartResult{Pod: "blog", PodID: 7, AlreadyRunning: true})
+		emitStartJSON(&pod.StartResult{Pod: "blog", PodID: 7, AlreadyRunning: true}, true)
+	})
+	assertSnapshot(t, "start-warming", func() {
+		emitStartJSON(&pod.StartResult{Pod: "blog", PodID: 7, Domain: "blog.tainer.me"}, false)
 	})
 }
 

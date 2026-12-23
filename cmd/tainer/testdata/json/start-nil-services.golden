@@ -4,5 +4,6 @@
   "Domain": "",
   "HTTPServices": [],
   "TCPServices": [],
-  "AlreadyRunning": true
+  "AlreadyRunning": true,
+  "SiteReady": true
 }
