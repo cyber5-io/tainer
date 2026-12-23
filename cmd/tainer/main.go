@@ -1550,8 +1550,7 @@ func runStartStyled(ctx context.Context, manifestPath, projectDir, projectName s
 	noApp := nodeAppMissing(manifestPath, projectDir)
 	if !res.AlreadyRunning && res.Domain != "" && !noApp {
 		_ = tui.RunSpinner("wiring up https://"+res.Domain, func() error {
-			_, ok := pod.WaitHTTPReady(ctx, res.Domain, startWarmupTimeout)
-			siteReady = ok
+			siteReady = startSiteWarmup(ctx, res, manifestPath, projectDir)
 			return nil // timeout is a warning, not a failure
 		})
 	}
@@ -1606,7 +1605,7 @@ func runStartPlain(ctx context.Context, manifestPath, projectDir, projectName st
 				fmt.Println(scaffoldHintFor(manifestPath))
 			} else {
 				fmt.Printf("waiting for https://%s...\n", res.Domain)
-				if _, ok := pod.WaitHTTPReady(ctx, res.Domain, startWarmupTimeout); ok {
+				if startSiteWarmup(ctx, res, manifestPath, projectDir) {
 					fmt.Printf("site answering (%.1fs total)\n", time.Since(started).Seconds())
 				} else {
 					fmt.Printf("site still warming up after %s — give it a few more seconds\n", startWarmupTimeout)
@@ -1645,18 +1644,32 @@ func runStartJSON(ctx context.Context, manifestPath, projectDir string) {
 // waitSiteReady is pod.WaitHTTPReady behind a seam the tests can swap.
 var waitSiteReady = pod.WaitHTTPReady
 
-// startSiteWarmup holds the JSON path to the same standard as the styled
-// one: don't say "started" while the site still answers 5xx. The dashboard
-// relays `start --json`, so without this a pod card offers Open while
-// WordPress is still installing. True means the site answered — or there
-// was nothing to probe (already running, no domain, or a node pod whose
-// app/ is still empty and can never answer); false means the warmup
-// timed out, which is a warning, never a failure.
+// warmupReporter is progress.Reporter behind the same kind of seam.
+var warmupReporter = progress.Reporter
+
+// startSiteWarmup is the shared "don't say started while the site still
+// 5xxs" gate: every start path (styled, plain, JSON — and restart through
+// them) runs it after pod.Start. It probes the real router path and, just
+// as important, publishes the wait on the progress feed: pod.Start closes
+// its op when the containers are up, but a dashboard screen the person
+// navigates to mid-start can only know the site is still waking from these
+// events. The op always closes, even on timeout — an op left open is a bar
+// that never leaves. True means the site answered — or there was nothing
+// to probe (already running, no domain, or a node pod whose app/ is still
+// empty and can never answer); false means the warmup timed out, which is
+// a warning, never a failure.
 func startSiteWarmup(ctx context.Context, res *pod.StartResult, manifestPath, projectDir string) bool {
 	if res.AlreadyRunning || res.Domain == "" || nodeAppMissing(manifestPath, projectDir) {
 		return true
 	}
+	report := warmupReporter(context.WithoutCancel(ctx), "start", res.Pod)
+	report("warmup", "waking the site", -1, false)
 	_, ok := waitSiteReady(ctx, res.Domain, startWarmupTimeout)
+	if ok {
+		report("warmup", "ready", 100, true)
+	} else {
+		report("warmup", "taking longer than usual", 100, true)
+	}
 	return ok
 }
 
@@ -1795,8 +1808,7 @@ func cmdRestart(args []string) {
 		noApp := nodeAppMissing(manifestPath, projectDir)
 		if res.Domain != "" && !noApp {
 			_ = tui.RunSpinner("wiring up https://"+res.Domain, func() error {
-				_, ok := pod.WaitHTTPReady(ctx, res.Domain, startWarmupTimeout)
-				siteReady = ok
+				siteReady = startSiteWarmup(ctx, res, manifestPath, projectDir)
 				return nil
 			})
 		}

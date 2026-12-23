@@ -37,6 +37,25 @@ func swapWaitSite(t *testing.T, fn func(ctx context.Context, domain string, time
 	return &calls
 }
 
+type warmupEvent struct {
+	op, pod, step, message string
+	done                   bool
+}
+
+// swapWarmupReporter captures the progress events the warmup publishes.
+func swapWarmupReporter(t *testing.T) *[]warmupEvent {
+	t.Helper()
+	var events []warmupEvent
+	orig := warmupReporter
+	warmupReporter = func(_ context.Context, op, pod string) func(step, message string, percent int, done bool) {
+		return func(step, message string, _ int, done bool) {
+			events = append(events, warmupEvent{op, pod, step, message, done})
+		}
+	}
+	t.Cleanup(func() { warmupReporter = orig })
+	return &events
+}
+
 // The JSON path must not say "started" while the site still 502s: a fresh
 // start probes the real domain and reports what the probe saw.
 func TestStartSiteWarmupProbesTheSite(t *testing.T) {
@@ -61,6 +80,59 @@ func TestStartSiteWarmupTrueOnceTheSiteAnswers(t *testing.T) {
 	res := &pod.StartResult{Pod: "blog", Domain: "blog.tainer.me"}
 	if !startSiteWarmup(context.Background(), res, mp, dir) {
 		t.Error("startSiteWarmup = false though the site answered")
+	}
+}
+
+// The warmup must live on the shared progress feed: a dashboard screen the
+// person navigates to mid-start can only know the site is still waking from
+// these events — the local click state stays behind on the screen that
+// started it.
+func TestStartSiteWarmupReportsProgress(t *testing.T) {
+	mp, dir := wpProject(t)
+	swapWaitSite(t, func(context.Context, string, time.Duration) (int, bool) {
+		return 200, true
+	})
+	events := swapWarmupReporter(t)
+	res := &pod.StartResult{Pod: "blog", Domain: "blog.tainer.me"}
+	startSiteWarmup(context.Background(), res, mp, dir)
+	if len(*events) != 2 {
+		t.Fatalf("events = %+v, want an open and a close", *events)
+	}
+	open, closed := (*events)[0], (*events)[1]
+	if open.op != "start" || open.pod != "blog" || open.done {
+		t.Errorf("open event = %+v, want an undone start/blog event", open)
+	}
+	if !closed.done {
+		t.Errorf("close event = %+v, want done", closed)
+	}
+}
+
+// A warmup that times out still closes the feed: an op left open would show
+// a bar that never leaves.
+func TestStartSiteWarmupClosesProgressOnTimeout(t *testing.T) {
+	mp, dir := wpProject(t)
+	swapWaitSite(t, func(context.Context, string, time.Duration) (int, bool) {
+		return 502, false
+	})
+	events := swapWarmupReporter(t)
+	res := &pod.StartResult{Pod: "blog", Domain: "blog.tainer.me"}
+	startSiteWarmup(context.Background(), res, mp, dir)
+	if n := len(*events); n == 0 || !(*events)[n-1].done {
+		t.Fatalf("events = %+v, want the last one done", *events)
+	}
+}
+
+// No probe, no events — the op pod.Start closed stays closed.
+func TestStartSiteWarmupSilentWhenSkipped(t *testing.T) {
+	mp, dir := wpProject(t)
+	swapWaitSite(t, func(context.Context, string, time.Duration) (int, bool) {
+		return 200, true
+	})
+	events := swapWarmupReporter(t)
+	res := &pod.StartResult{Pod: "blog", Domain: "blog.tainer.me", AlreadyRunning: true}
+	startSiteWarmup(context.Background(), res, mp, dir)
+	if len(*events) != 0 {
+		t.Errorf("events = %+v, want none for a skipped warmup", *events)
 	}
 }
 
