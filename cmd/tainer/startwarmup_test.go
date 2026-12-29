@@ -102,6 +102,11 @@ func TestStartSiteWarmupReportsProgress(t *testing.T) {
 	if open.op != "start" || open.pod != "blog" || open.done {
 		t.Errorf("open event = %+v, want an undone start/blog event", open)
 	}
+	// The dashboard prefixes the op ("Starting"), so the stage reads
+	// "Starting · almost there" — never a weak line on its own.
+	if open.message != "almost there" {
+		t.Errorf("open message = %q, want %q", open.message, "almost there")
+	}
 	if !closed.done {
 		t.Errorf("close event = %+v, want done", closed)
 	}

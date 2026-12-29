@@ -1663,7 +1663,7 @@ func startSiteWarmup(ctx context.Context, res *pod.StartResult, manifestPath, pr
 		return true
 	}
 	report := warmupReporter(context.WithoutCancel(ctx), "start", res.Pod)
-	report("warmup", "waking the site", -1, false)
+	report("warmup", "almost there", -1, false)
 	_, ok := waitSiteReady(ctx, res.Domain, startWarmupTimeout)
 	if ok {
 		report("warmup", "ready", 100, true)
