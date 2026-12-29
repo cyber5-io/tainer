@@ -210,7 +210,7 @@ func TestJSONSnapshotNetwork(t *testing.T) {
 
 func sampleListRows() []listRow {
 	return []listRow{
-		{Name: "blog", Type: "wordpress", Domain: "blog.tainer.me", Path: "/p/blog", Status: "running"},
+		{Name: "blog", Type: "wordpress", Domain: "blog.tainer.me", Path: "/p/blog", Status: "running", Created: "2026-11-07T14:16:58Z"},
 		{Name: "shop", Type: "nodejs", Domain: "shop.tainer.me", Path: "/p/shop", Status: "stopped"},
 	}
 }

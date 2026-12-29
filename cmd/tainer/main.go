@@ -2607,7 +2607,7 @@ func listAsJSON(all map[string]registry.Project) {
 		if s, ok := pods[name]; ok {
 			st = string(s)
 		}
-		out = append(out, listRow{Name: name, Type: p.Type, Domain: p.Domain, Path: p.Path, Status: st, ControlDev: listControlDev(p.Path)})
+		out = append(out, listRow{Name: name, Type: p.Type, Domain: p.Domain, Path: p.Path, Status: st, Created: p.Created, ControlDev: listControlDev(p.Path)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	emitListJSON(out)
@@ -2619,6 +2619,9 @@ type listRow struct {
 	Domain string `json:"domain"`
 	Path   string `json:"path"`
 	Status string `json:"status"`
+	// Created is the registry's RFC3339 creation stamp; the dashboard
+	// sorts by it. Absent for projects registered before it was recorded.
+	Created string `json:"created,omitempty"`
 	// ControlDev marks an approved dashboard checkout (a development copy
 	// holding control access); absent on every other project.
 	ControlDev bool `json:"controlDev,omitempty"`

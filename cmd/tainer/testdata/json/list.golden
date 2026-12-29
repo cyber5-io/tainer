@@ -4,7 +4,8 @@
     "type": "wordpress",
     "domain": "blog.tainer.me",
     "path": "/p/blog",
-    "status": "running"
+    "status": "running",
+    "created": "2026-11-07T14:16:58Z"
   },
   {
     "name": "shop",
