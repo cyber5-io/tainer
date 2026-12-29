@@ -61,15 +61,32 @@ struct PodRow: View {
     var body: some View {
         let pod = model.pod
         HStack(spacing: 10) {
-            Image(systemName: model.symbol)
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(model.isActive ? palette.teal : palette.stoppedIcon)
-                .frame(width: 14)
-            Text(model.title)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(model.hasUpdate ? palette.link : (model.isActive ? palette.text : palette.countsText))
-                .lineLimit(1)
-                .truncationMode(.middle)
+            HStack(spacing: 10) {
+                Image(systemName: model.symbol)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(model.isActive ? palette.teal : palette.stoppedIcon)
+                    .frame(width: 14)
+                Text(model.title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(model.hasUpdate ? palette.link : (model.isActive ? palette.text : palette.countsText))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .contentShape(Rectangle())
+            .help(model.tooltip)
+            // The bubble triggers here, on the name alone — hovering the action
+            // icons must never float a tooltip over them.
+            .onHover { over in
+                tipTask?.cancel()
+                if over && model.showsTooltip {
+                    tipTask = Task {
+                        try? await Task.sleep(for: .milliseconds(600))
+                        if !Task.isCancelled { withAnimation(.easeIn(duration: 0.12)) { tipVisible = true } }
+                    }
+                } else {
+                    tipVisible = false
+                }
+            }
             Spacer(minLength: 4)
             if model.showsSpinner {
                 if let note = model.statusNote {
@@ -89,7 +106,6 @@ struct PodRow: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(hovering ? palette.hoverFill : .clear))
         .opacity(model.isActive ? 1 : 0.75)
         .padding(.horizontal, 6)
-        .help(model.tooltip)
         // .help() tooltips rarely surface inside menu-bar panels, so draw our own bubble.
         .overlay(alignment: .topLeading) {
             if tipVisible {
@@ -120,13 +136,8 @@ struct PodRow: View {
         .zIndex(tipVisible ? 1 : 0)
         .onHover { over in
             hovering = over
-            tipTask?.cancel()
-            if over && model.showsTooltip {
-                tipTask = Task {
-                    try? await Task.sleep(for: .milliseconds(600))
-                    if !Task.isCancelled { withAnimation(.easeIn(duration: 0.12)) { tipVisible = true } }
-                }
-            } else {
+            if !over {
+                tipTask?.cancel()
                 tipVisible = false
             }
         }
